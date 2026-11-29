@@ -277,7 +277,7 @@ three workouts, and the rationale names the secondary goal.
 - **FR-020**: `Build` MUST be a list of named rules applied in order, each covered by its own test,
   and the exhaustive matrix MUST also run over a fixed set of `avoid` and `focus` combinations.
 - **FR-021**: The catalog MUST include the common machine, cable, and Smith exercises of a large
-  club (migration 053), each with full programming metadata, and every draft in both matrices
+  club (migration 053, and the plate-loaded low row in migration 054), each with full programming metadata, and every draft in both matrices
   MUST stay valid and inside its weekly set bands with them present.
 
 ### Key Entities
