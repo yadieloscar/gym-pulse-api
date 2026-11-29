@@ -4,6 +4,7 @@ package dao
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -110,5 +111,84 @@ func TestSettingsPaletteCheckRejectsUnknownName(t *testing.T) {
 	}
 	if got.Palette != "irisViolet" {
 		t.Errorf("palette after rejected write = %q, want irisViolet", got.Palette)
+	}
+}
+
+func TestSettingsCustomColorsRoundTrip(t *testing.T) {
+	f := newMobilityFixture(t)
+	settings := NewSettingsDAO(f.pool)
+
+	got, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{Palette: settingsStrPtr("irisViolet")})
+	if err != nil {
+		t.Fatalf("seed Patch: %v", err)
+	}
+	if got.CustomColors != nil {
+		t.Fatalf("custom colors before a save = %+v, want nil", got.CustomColors)
+	}
+
+	dark := model.ThemeColors{Accent: "#FF4FA3", Background: "#0E1320", Surface: "#1A2233", Text: "#F4F6FB"}
+	got, err = settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{CustomColors: &model.CustomColors{Active: true, Dark: &dark}})
+	if err != nil {
+		t.Fatalf("Patch custom colors: %v", err)
+	}
+	if got.Palette != "irisViolet" {
+		t.Errorf("a colour-only Patch changed the palette to %q", got.Palette)
+	}
+	if got.CustomColors == nil || !got.CustomColors.Active || got.CustomColors.Light != nil || got.CustomColors.Dark == nil || *got.CustomColors.Dark != dark {
+		t.Fatalf("Patch returned custom colors %+v", got.CustomColors)
+	}
+
+	// An update that omits the set keeps it.
+	goal := 2
+	if _, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{WeeklyGoal: &goal}); err != nil {
+		t.Fatalf("Patch weekly goal: %v", err)
+	}
+	read, err := settings.Get(f.ctx, f.userID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if read.WeeklyGoal != 2 || read.CustomColors == nil || read.CustomColors.Dark == nil || *read.CustomColors.Dark != dark {
+		t.Errorf("Get after an unrelated Patch = %+v (custom %+v)", *read, read.CustomColors)
+	}
+
+	// Turning it off replaces the whole value and keeps the colours.
+	light := model.ThemeColors{Accent: "#A8005C", Background: "#FFFFFF", Surface: "#F3F4F8", Text: "#0E1320"}
+	got, err = settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{CustomColors: &model.CustomColors{Active: false, Dark: &dark, Light: &light}})
+	if err != nil {
+		t.Fatalf("Patch inactive: %v", err)
+	}
+	if got.CustomColors == nil || got.CustomColors.Active || got.CustomColors.Light == nil || *got.CustomColors.Light != light {
+		t.Errorf("Patch inactive returned %+v", got.CustomColors)
+	}
+}
+
+func TestSettingsCustomColorsFirstWriteStoresDefaults(t *testing.T) {
+	f := newMobilityFixture(t)
+	settings := NewSettingsDAO(f.pool)
+
+	light := model.ThemeColors{Accent: "#A8005C", Background: "#FFFFFF", Surface: "#F3F4F8", Text: "#0E1320"}
+	got, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{CustomColors: &model.CustomColors{Active: true, Light: &light}})
+	if err != nil {
+		t.Fatalf("Patch: %v", err)
+	}
+	if got.WeightUnit != "lb" || got.WeeklyGoal != 5 || got.Palette != "voltLime" {
+		t.Errorf("first write defaults = %+v", *got)
+	}
+	if got.CustomColors == nil || got.CustomColors.Light == nil || *got.CustomColors.Light != light {
+		t.Errorf("first write custom colors = %+v", got.CustomColors)
+	}
+}
+
+func TestSettingsCustomColorsCheckRejectsNonObjects(t *testing.T) {
+	f := newMobilityFixture(t)
+	if _, err := NewSettingsDAO(f.pool).Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{Palette: settingsStrPtr("voltLime")}); err != nil {
+		t.Fatalf("seed Patch: %v", err)
+	}
+	for _, value := range []string{`"#FF4FA3"`, `[1,2]`, `{"pad":"` + strings.Repeat("x", 1100) + `"}`} {
+		_, err := f.pool.Exec(f.ctx, `UPDATE user_settings SET custom_colors = $2::jsonb WHERE user_id = $1`, f.userID, value)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "user_settings_custom_colors_check" {
+			t.Errorf("custom_colors %.20s: error = %v, want a user_settings_custom_colors_check violation", value, err)
+		}
 	}
 }

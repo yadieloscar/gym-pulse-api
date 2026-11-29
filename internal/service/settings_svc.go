@@ -32,6 +32,9 @@ func (s *settingsService) Update(ctx context.Context, userID uuid.UUID, req mode
 	if err := s.validator.Struct(req); err != nil {
 		return nil, &model.ValidationError{Message: "invalid settings", Field: "body"}
 	}
+	if req.CustomColors != nil {
+		req.CustomColors.Normalize()
+	}
 
 	return s.repo.Patch(ctx, userID, req)
 }

@@ -482,6 +482,15 @@ definitions:
     - name
     - operation_key
     type: object
+  model.CustomColors:
+    properties:
+      active:
+        type: boolean
+      dark:
+        $ref: '#/definitions/model.ThemeColors'
+      light:
+        $ref: '#/definitions/model.ThemeColors'
+    type: object
   model.DataExport:
     properties:
       body_weights:
@@ -2864,6 +2873,22 @@ definitions:
       updated_at:
         type: string
     type: object
+  model.ThemeColors:
+    properties:
+      accent:
+        type: string
+      background:
+        type: string
+      surface:
+        type: string
+      text:
+        type: string
+    required:
+    - accent
+    - background
+    - surface
+    - text
+    type: object
   model.TrainingProfile:
     properties:
       available_days:
@@ -3026,6 +3051,8 @@ definitions:
     type: object
   model.UpdateUserSettingsRequest:
     properties:
+      custom_colors:
+        $ref: '#/definitions/model.CustomColors'
       palette:
         enum:
         - obsidianEmber
@@ -3061,6 +3088,12 @@ definitions:
     type: object
   model.UserSettings:
     properties:
+      custom_colors:
+        allOf:
+        - $ref: '#/definitions/model.CustomColors'
+        description: |-
+          CustomColors is always present in a response: null until the athlete
+          saves a colour set. Its presence tells the app this API stores one.
       palette:
         enum:
         - obsidianEmber
@@ -5927,8 +5960,8 @@ paths:
       - goal-training
   /api/v1/settings:
     get:
-      description: Returns the authenticated user's settings (weight unit, weekly
-        goal).
+      description: 'Returns the authenticated user''s settings: weight unit, weekly
+        goal, palette, and the custom colour set (null until one is saved).'
       produces:
       - application/json
       responses:
@@ -5950,7 +5983,8 @@ paths:
     put:
       consumes:
       - application/json
-      description: Updates weight unit and weekly goal for the authenticated user.
+      description: Partial update of weight unit, weekly goal, palette, and the custom
+        colour set. An omitted field keeps its stored value.
       parameters:
       - description: Partial settings payload
         in: body

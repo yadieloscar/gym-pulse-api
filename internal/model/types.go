@@ -2,6 +2,7 @@ package model
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -76,17 +77,54 @@ type SportSessionConflictError struct {
 
 func (e *SportSessionConflictError) Error() string { return e.Message }
 
+// ThemeColors is the four colours an athlete picks for one appearance. Each is
+// "#RRGGBB"; the app derives every other colour from them.
+type ThemeColors struct {
+	Accent     string `json:"accent" validate:"required,len=7,hexcolor"`
+	Background string `json:"background" validate:"required,len=7,hexcolor"`
+	Surface    string `json:"surface" validate:"required,len=7,hexcolor"`
+	Text       string `json:"text" validate:"required,len=7,hexcolor"`
+}
+
+// CustomColors is the athlete's one saved colour set (contract 1.22.0). Active
+// says whether the app shows it instead of the built-in palette. At least one
+// appearance is set; the app derives the other until the athlete sets it too.
+type CustomColors struct {
+	Active bool         `json:"active"`
+	Dark   *ThemeColors `json:"dark" validate:"required_without=Light"`
+	Light  *ThemeColors `json:"light" validate:"required_without=Dark"`
+}
+
+// Normalize uppercases every colour so the same colour is stored one way.
+func (c *CustomColors) Normalize() {
+	for _, colors := range []*ThemeColors{c.Dark, c.Light} {
+		if colors == nil {
+			continue
+		}
+		colors.Accent = strings.ToUpper(colors.Accent)
+		colors.Background = strings.ToUpper(colors.Background)
+		colors.Surface = strings.ToUpper(colors.Surface)
+		colors.Text = strings.ToUpper(colors.Text)
+	}
+}
+
 // UserSettings holds per-user preferences.
 type UserSettings struct {
 	WeightUnit string `json:"weight_unit" validate:"required,oneof=lb kg"`
 	WeeklyGoal int    `json:"weekly_goal" validate:"required,min=1,max=7"`
 	Palette    string `json:"palette" validate:"required,oneof=obsidianEmber abyssCerulean mossChartreuse voltLime oliveCitrine slateMint irisViolet"`
+	// CustomColors is always present in a response: null until the athlete
+	// saves a colour set. Its presence tells the app this API stores one.
+	CustomColors *CustomColors `json:"custom_colors" validate:"omitempty"`
 }
 
+// UpdateUserSettingsRequest is a partial update: an omitted or null field
+// keeps its stored value.
 type UpdateUserSettingsRequest struct {
-	WeightUnit *string `json:"weight_unit,omitempty" validate:"omitempty,oneof=lb kg"`
-	WeeklyGoal *int    `json:"weekly_goal,omitempty" validate:"omitempty,min=1,max=7"`
-	Palette    *string `json:"palette,omitempty" validate:"omitempty,oneof=obsidianEmber abyssCerulean mossChartreuse voltLime oliveCitrine slateMint irisViolet"`
+	WeightUnit   *string       `json:"weight_unit,omitempty" validate:"omitempty,oneof=lb kg"`
+	WeeklyGoal   *int          `json:"weekly_goal,omitempty" validate:"omitempty,min=1,max=7"`
+	Palette      *string       `json:"palette,omitempty" validate:"omitempty,oneof=obsidianEmber abyssCerulean mossChartreuse voltLime oliveCitrine slateMint irisViolet"`
+	CustomColors *CustomColors `json:"custom_colors,omitempty" validate:"omitempty"`
 }
 
 // DefaultUserSettings returns the settings an account reads before it has

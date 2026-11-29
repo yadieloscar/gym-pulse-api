@@ -18,7 +18,7 @@ func NewSettingsHandler(svc service.SettingsService) *SettingsHandler {
 
 // Get godoc
 // @Summary     Get user settings
-// @Description Returns the authenticated user's settings (weight unit, weekly goal).
+// @Description Returns the authenticated user's settings: weight unit, weekly goal, palette, and the custom colour set (null until one is saved).
 // @Tags        settings
 // @Produce     json
 // @Success     200 {object} model.UserSettings
@@ -39,7 +39,7 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Update godoc
 // @Summary     Update user settings
-// @Description Updates weight unit and weekly goal for the authenticated user.
+// @Description Partial update of weight unit, weekly goal, palette, and the custom colour set. An omitted field keeps its stored value.
 // @Tags        settings
 // @Accept      json
 // @Produce     json
