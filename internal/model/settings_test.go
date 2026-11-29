@@ -91,3 +91,80 @@ func TestSettingsPaletteMigration(t *testing.T) {
 		t.Error("down migration must move irisViolet rows first and restore the obsidianEmber default")
 	}
 }
+
+func themeColors() *ThemeColors {
+	return &ThemeColors{Accent: "#ff4fa3", Background: "#0E1320", Surface: "#1A2233", Text: "#F4F6FB"}
+}
+
+func TestCustomColorsValidation(t *testing.T) {
+	v := validator.New()
+	valid := []CustomColors{
+		{Active: true, Dark: themeColors()},
+		{Active: false, Light: themeColors()},
+		{Active: true, Dark: themeColors(), Light: themeColors()},
+	}
+	for i, custom := range valid {
+		if err := v.Struct(UpdateUserSettingsRequest{CustomColors: &custom}); err != nil {
+			t.Errorf("valid custom colors %d rejected: %v", i, err)
+		}
+	}
+
+	withAccent := func(accent string) CustomColors {
+		colors := themeColors()
+		colors.Accent = accent
+		return CustomColors{Active: true, Dark: colors}
+	}
+	invalid := map[string]CustomColors{
+		"no appearance":     {Active: true},
+		"short hex":         withAccent("#F4A"),
+		"hex with alpha":    withAccent("#FF4FA3FF"),
+		"no hash":           withAccent("FF4FA3A"),
+		"not hex":           withAccent("#GG4FA3"),
+		"colour name":       withAccent("magenta"),
+		"empty colour":      withAccent(""),
+		"missing a colour":  {Active: true, Light: &ThemeColors{Accent: "#FF4FA3", Background: "#FFFFFF", Text: "#000000"}},
+		"one bad of a pair": {Active: true, Dark: themeColors(), Light: &ThemeColors{}},
+	}
+	for name, custom := range invalid {
+		if err := v.Struct(UpdateUserSettingsRequest{CustomColors: &custom}); err == nil {
+			t.Errorf("%s: accepted %+v", name, custom)
+		}
+	}
+}
+
+func TestCustomColorsNormalizeUppercasesEveryColour(t *testing.T) {
+	custom := CustomColors{
+		Dark:  &ThemeColors{Accent: "#ff4fa3", Background: "#0e1320", Surface: "#1a2233", Text: "#f4f6fb"},
+		Light: nil,
+	}
+	custom.Normalize()
+	want := ThemeColors{Accent: "#FF4FA3", Background: "#0E1320", Surface: "#1A2233", Text: "#F4F6FB"}
+	if *custom.Dark != want {
+		t.Errorf("Normalize() dark = %+v, want %+v", *custom.Dark, want)
+	}
+}
+
+// TestSettingsCustomColorsMigration keeps migration 055 additive: it may add
+// the column and its check, and must not touch the palette or any stored row.
+func TestSettingsCustomColorsMigration(t *testing.T) {
+	up, err := os.ReadFile("../../migrations/055_settings_custom_colors.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upSQL := string(up)
+	if !strings.Contains(upSQL, "ADD COLUMN IF NOT EXISTS custom_colors JSONB;") {
+		t.Error("migration 055 must add a nullable custom_colors JSONB column with no default")
+	}
+	for _, forbidden := range []string{"UPDATE ", "palette_check", "SET DEFAULT", "NOT NULL"} {
+		if strings.Contains(upSQL, forbidden) {
+			t.Errorf("migration 055 must stay additive, found %q", forbidden)
+		}
+	}
+	down, err := os.ReadFile("../../migrations/055_settings_custom_colors.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(down), "DROP COLUMN IF EXISTS custom_colors") {
+		t.Error("down migration must drop custom_colors")
+	}
+}

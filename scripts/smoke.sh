@@ -116,6 +116,29 @@ else
   bad "unknown palette expected 422 VALIDATION_ERROR, got $resp" "$body"
 fi
 
+# ---------- 2c. settings: custom colours (contract 1.22.0) ----------
+step "2c. PUT /api/v1/settings stores custom_colors and a later partial update keeps it"
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" \
+  -d '{"custom_colors":{"active":true,"dark":{"accent":"#ff4fa3","background":"#0E1320","surface":"#1A2233","text":"#F4F6FB"},"light":null}}')
+keep=$(curl -s -o /tmp/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"voltLime"}')
+body=$(cat /tmp/smoke.keep)
+if [ "$resp" = "200" ] && [ "$keep" = "200" ] && python3 -c "import json,sys; c=json.loads(sys.argv[1])['custom_colors']; assert c['active'] is True and c['light'] is None and c['dark']['accent']=='#FF4FA3'" "$body" 2>/dev/null; then
+  ok "custom_colors stored upper case and kept by a palette-only update"
+else
+  bad "custom_colors not stored or not kept (put=$resp keep=$keep)" "$body"
+fi
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" \
+  -d '{"custom_colors":{"active":true,"dark":{"accent":"#F4A","background":"#0E1320","surface":"#1A2233","text":"#F4F6FB"}}}')
+body=$(cat /tmp/smoke.body)
+if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='body'" "$body" 2>/dev/null; then
+  ok "malformed colour → 422 VALIDATION_ERROR field=body"
+else
+  bad "malformed colour expected 422 VALIDATION_ERROR, got $resp" "$body"
+fi
+
 # ---------- 3. settings: weekly_goal=1 must succeed ----------
 step "3. PUT /api/v1/settings with weekly_goal=1 should 200 (onboarding regression)"
 resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \

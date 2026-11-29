@@ -156,3 +156,29 @@ func TestSettingsService_UpdatePassesPaletteToDAO(t *testing.T) {
 		}
 	})
 }
+
+func TestSettingsService_UpdateNormalizesCustomColors(t *testing.T) {
+	var patched model.UpdateUserSettingsRequest
+	repo := &MockSettingsDAO{
+		PatchFunc: func(_ context.Context, _ uuid.UUID, req model.UpdateUserSettingsRequest) (*model.UserSettings, error) {
+			patched = req
+			return &model.UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime", CustomColors: req.CustomColors}, nil
+		},
+	}
+	svc := NewSettingsService(repo, validator.New())
+	custom := &model.CustomColors{Active: true, Dark: &model.ThemeColors{Accent: "#ff4fa3", Background: "#0e1320", Surface: "#1a2233", Text: "#f4f6fb"}}
+
+	if _, err := svc.Update(context.Background(), uuid.New(), model.UpdateUserSettingsRequest{CustomColors: custom}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	want := model.ThemeColors{Accent: "#FF4FA3", Background: "#0E1320", Surface: "#1A2233", Text: "#F4F6FB"}
+	if patched.CustomColors == nil || *patched.CustomColors.Dark != want {
+		t.Errorf("stored dark = %+v, want %+v", patched.CustomColors, want)
+	}
+
+	var validation *model.ValidationError
+	_, err := svc.Update(context.Background(), uuid.New(), model.UpdateUserSettingsRequest{CustomColors: &model.CustomColors{Active: true}})
+	if !errors.As(err, &validation) || validation.Field != "body" {
+		t.Errorf("Update with no appearance: err = %v, want a body validation error", err)
+	}
+}

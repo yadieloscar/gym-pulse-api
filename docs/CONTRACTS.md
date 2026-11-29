@@ -95,7 +95,28 @@ Response 200:
 { "weight_unit": "lb" | "kg", "weekly_goal": 1..7, "palette": "obsidianEmber" | "abyssCerulean" | "mossChartreuse" | "voltLime" | "oliveCitrine" | "slateMint" | "irisViolet" }
 ```
 An account that has never saved settings reads the defaults
-`{ "weight_unit": "lb", "weekly_goal": 5, "palette": "voltLime" }`.
+`{ "weight_unit": "lb", "weekly_goal": 5, "palette": "voltLime", "custom_colors": null }`.
+
+Contract 1.22.0 (additive) adds `custom_colors`, the athlete's one saved colour
+set. It is always present in the response: `null` until the athlete saves one,
+otherwise
+```json
+{
+  "active": true,
+  "dark":  { "accent": "#FF4FA3", "background": "#0E1320", "surface": "#1A2233", "text": "#F4F6FB" },
+  "light": null
+}
+```
+- `active` says whether the app shows this set in place of `palette`. `palette`
+  is unchanged by a colour set and is what the app returns to when `active` is
+  `false`; the colours stay stored.
+- `dark` and `light` are the four colours picked for each appearance. At least
+  one is an object; the other may be `null`, and the app derives it. The app
+  derives every other colour from the four.
+- A server older than 1.22.0 omits the key. A client treats a missing key as
+  "this server does not store colour sets" and keeps the set on the device.
+- The server stores the colours as given. It does not judge readability; the
+  client checks contrast before it saves and again before it draws.
 
 Contract 1.9.0 (additive) adds the palette value `irisViolet` and changes the
 default palette from `obsidianEmber` to `voltLime`. Stored palettes are not
@@ -113,6 +134,17 @@ Body is partial; omitted fields preserve their current values:
 Old two-field clients remain compatible and preserve the server palette.
 Palette-only updates preserve weight unit and weekly goal. Response 200 is the
 full authoritative settings object.
+
+Contract 1.22.0 (additive): the body may also carry `custom_colors` in the
+shape `GET` returns. It replaces the whole stored set; a body that omits it or
+sends `null` keeps the stored set, so older clients never clear it, and there
+is no request that deletes a set (send `"active": false` to stop using it).
+Rules, each `422 VALIDATION_ERROR` with `details.field = "body"` and nothing
+stored: at least one of `dark` and `light` is an object; an object has all of
+`accent`, `background`, `surface`, and `text`; each is `#` and six hex digits
+(no three-digit form, no alpha, no names). `active` defaults to `false` when
+omitted. Colours are stored and returned in upper case. A first write that
+carries only `custom_colors` stores the defaults for the other fields.
 
 `irisViolet` is accepted since contract 1.9.0. A first write that omits a
 field stores that field's default (`lb`, `5`, `voltLime`). Any other palette

@@ -4205,7 +4205,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the authenticated user's settings (weight unit, weekly goal).",
+                "description": "Returns the authenticated user's settings: weight unit, weekly goal, palette, and the custom colour set (null until one is saved).",
                 "produces": [
                     "application/json"
                 ],
@@ -4237,7 +4237,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Updates weight unit and weekly goal for the authenticated user.",
+                "description": "Partial update of weight unit, weekly goal, palette, and the custom colour set. An omitted field keeps its stored value.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6054,6 +6054,20 @@ const docTemplate = `{
                 },
                 "scheduled_workout_id": {
                     "type": "string"
+                }
+            }
+        },
+        "model.CustomColors": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "dark": {
+                    "$ref": "#/definitions/model.ThemeColors"
+                },
+                "light": {
+                    "$ref": "#/definitions/model.ThemeColors"
                 }
             }
         },
@@ -9614,6 +9628,29 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ThemeColors": {
+            "type": "object",
+            "required": [
+                "accent",
+                "background",
+                "surface",
+                "text"
+            ],
+            "properties": {
+                "accent": {
+                    "type": "string"
+                },
+                "background": {
+                    "type": "string"
+                },
+                "surface": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
         "model.TrainingProfile": {
             "type": "object",
             "properties": {
@@ -9853,6 +9890,9 @@ const docTemplate = `{
         "model.UpdateUserSettingsRequest": {
             "type": "object",
             "properties": {
+                "custom_colors": {
+                    "$ref": "#/definitions/model.CustomColors"
+                },
                 "palette": {
                     "type": "string",
                     "enum": [
@@ -9907,6 +9947,14 @@ const docTemplate = `{
                 "weight_unit"
             ],
             "properties": {
+                "custom_colors": {
+                    "description": "CustomColors is always present in a response: null until the athlete\nsaves a colour set. Its presence tells the app this API stores one.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.CustomColors"
+                        }
+                    ]
+                },
                 "palette": {
                     "type": "string",
                     "enum": [
