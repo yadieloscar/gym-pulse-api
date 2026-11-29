@@ -23,25 +23,29 @@ type scheduledExerciseSets struct {
 
 // beginExerciseChange opens the mutation, answers a replay, and locks the
 // unfinished workout at the expected revision.
-func (r *trainingMutationDAO) beginExerciseChange(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, expectedRevision int64, record model.IdempotencyRecord) (pgx.Tx, *model.ScheduledWorkout, *scheduledExerciseSets, error) {
+// lockWorkoutForChange opens the mutation, answers a replayed request with its
+// recorded response, and otherwise locks the owned workout at the expected
+// revision. A finished workout or a stale revision is a conflict carrying the
+// current workout. On error the transaction is already rolled back.
+func (r *trainingMutationDAO) lockWorkoutForChange(ctx context.Context, userID, workoutID uuid.UUID, expectedRevision int64, record model.IdempotencyRecord) (pgx.Tx, *model.ScheduledWorkout, error) {
 	tx, err := r.beginScheduleMutation(ctx, userID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	fail := func(err error) (pgx.Tx, *model.ScheduledWorkout, *scheduledExerciseSets, error) {
+	fail := func(err error) (pgx.Tx, *model.ScheduledWorkout, error) {
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			return nil, nil, nil, errors.Join(err, rollbackErr)
+			return nil, nil, errors.Join(err, rollbackErr)
 		}
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	var replay model.ScheduledWorkout
 	if found, err := findIdempotency(ctx, tx, userID, record.Scope, record.OperationKey, record.RequestHash, &replay); err != nil {
 		return fail(err)
 	} else if found {
 		if err := tx.Rollback(ctx); err != nil {
-			return nil, nil, nil, fmt.Errorf("closing replayed exercise change: %w", err)
+			return nil, nil, fmt.Errorf("closing replayed exercise change: %w", err)
 		}
-		return nil, &replay, nil, nil
+		return nil, &replay, nil
 	}
 	var revision int64
 	var finalized bool
@@ -61,6 +65,20 @@ func (r *trainingMutationDAO) beginExerciseChange(ctx context.Context, userID, w
 			return fail(&model.ConflictError{Message: "a finished workout cannot change its exercises", Authoritative: current})
 		}
 		return fail(mutationRevisionConflict("scheduled workout revision conflict", expectedRevision, current, revision))
+	}
+	return tx, nil, nil
+}
+
+func (r *trainingMutationDAO) beginExerciseChange(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, expectedRevision int64, record model.IdempotencyRecord) (pgx.Tx, *model.ScheduledWorkout, *scheduledExerciseSets, error) {
+	tx, replay, err := r.lockWorkoutForChange(ctx, userID, workoutID, expectedRevision, record)
+	if err != nil || replay != nil {
+		return nil, replay, nil, err
+	}
+	fail := func(err error) (pgx.Tx, *model.ScheduledWorkout, *scheduledExerciseSets, error) {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			return nil, nil, nil, errors.Join(err, rollbackErr)
+		}
+		return nil, nil, nil, err
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT ss.id, ss.exercise_order,
@@ -199,6 +217,56 @@ func (r *trainingMutationDAO) SkipScheduledExercise(ctx context.Context, userID,
 		if err := shiftExerciseOrders(ctx, tx, workoutID, exerciseOrder, -1); err != nil {
 			return nil, false, err
 		}
+	}
+	result, err := finishExerciseChange(ctx, tx, userID, workoutID, record)
+	return result, false, err
+}
+
+// RemoveScheduledSet takes the last set off one exercise for this date only
+// (contract 1.21.0). The set must have no performed result, and the exercise
+// keeps at least one set: its only set is removed by skipping the exercise.
+// Exercise positions and the other sets' numbers do not change.
+func (r *trainingMutationDAO) RemoveScheduledSet(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, expectedRevision int64, record model.IdempotencyRecord) (*model.ScheduledWorkout, bool, error) {
+	tx, replay, err := r.lockWorkoutForChange(ctx, userID, workoutID, expectedRevision, record)
+	if err != nil || replay != nil {
+		return replay, replay != nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
+		SELECT ss.id,
+		       EXISTS (SELECT 1 FROM set_logs sl WHERE sl.scheduled_set_id=ss.id AND sl.completed=true)
+		FROM scheduled_sets ss WHERE ss.scheduled_workout_id=$1 AND ss.exercise_order=$2
+		ORDER BY ss.set_index`, workoutID, exerciseOrder)
+	if err != nil {
+		return nil, false, fmt.Errorf("reading scheduled sets: %w", err)
+	}
+	count := 0
+	var last uuid.UUID
+	lastLogged := false
+	for rows.Next() {
+		if err := rows.Scan(&last, &lastLogged); err != nil {
+			rows.Close()
+			return nil, false, fmt.Errorf("scanning scheduled set: %w", err)
+		}
+		count++
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("reading scheduled sets: %w", err)
+	}
+	switch {
+	case count == 0:
+		return nil, false, &model.NotFoundError{Message: "exercise not found in this workout"}
+	case count == 1:
+		return nil, false, &model.ValidationError{Message: "an exercise needs at least one set; skip the exercise instead", Field: "exercise_order"}
+	case lastLogged:
+		return nil, false, &model.ValidationError{Message: "the last set of this exercise is already logged", Field: "exercise_order"}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM set_logs WHERE scheduled_set_id=$1 AND completed=false`, last); err != nil {
+		return nil, false, fmt.Errorf("clearing the unticked set result: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM scheduled_sets WHERE id=$1`, last); err != nil {
+		return nil, false, fmt.Errorf("removing scheduled set: %w", err)
 	}
 	result, err := finishExerciseChange(ctx, tx, userID, workoutID, record)
 	return result, false, err

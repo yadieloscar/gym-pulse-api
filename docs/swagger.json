@@ -3759,6 +3759,58 @@
                 }
             }
         },
+        "/api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/remove-set": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "goal-training"
+                ],
+                "summary": "Remove the last set of an exercise in a scheduled workout",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Stable operation key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exercise position in the workout",
+                        "name": "exercise_order",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Revision",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.RevisionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.ScheduledWorkout"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/skip": {
             "post": {
                 "security": [

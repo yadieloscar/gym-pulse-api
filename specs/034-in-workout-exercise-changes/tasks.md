@@ -10,3 +10,4 @@
 - [X] T006 Service and handler unit tests.
 - [X] T007 `docs/CONTRACTS.md` (contract 1.14.0) and regenerated swagger.
 - [X] T008 Fix: a ticked-then-unticked set is open for swap and skip; integration test `TestAnUntickedSetIsOpenForSkipAndSwap`.
+- [X] T009 A1: `RemoveScheduledSet` (DAO, shared `lockWorkoutForChange`), service, handler, route; unit and integration tests; `docs/CONTRACTS.md` (contract 1.21.0) and regenerated swagger.

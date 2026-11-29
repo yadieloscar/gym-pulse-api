@@ -446,6 +446,10 @@ func (*adoptionMutationStub) SwapScheduledExercise(context.Context, uuid.UUID, u
 	return nil, false, nil
 }
 
+func (*adoptionMutationStub) RemoveScheduledSet(context.Context, uuid.UUID, uuid.UUID, int, int64, model.IdempotencyRecord) (*model.ScheduledWorkout, bool, error) {
+	return nil, false, nil
+}
+
 func (*adoptionMutationStub) SkipScheduledExercise(context.Context, uuid.UUID, uuid.UUID, int, int64, model.IdempotencyRecord) (*model.ScheduledWorkout, bool, error) {
 	return nil, false, nil
 }

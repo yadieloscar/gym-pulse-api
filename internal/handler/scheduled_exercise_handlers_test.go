@@ -22,6 +22,9 @@ func TestSwapAndSkipExerciseHandlers(t *testing.T) {
 	assertGuidedStatus(t, http.StatusOK, func(w http.ResponseWriter) {
 		schedule.SkipExercise(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, key, params))
 	})
+	assertGuidedStatus(t, http.StatusOK, func(w http.ResponseWriter) {
+		schedule.RemoveExerciseSet(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, key, params))
+	})
 
 	for _, bad := range []map[string]string{
 		{"id": "not-a-uuid", "exercise_order": "2"},
@@ -34,6 +37,9 @@ func TestSwapAndSkipExerciseHandlers(t *testing.T) {
 		assertGuidedStatus(t, http.StatusBadRequest, func(w http.ResponseWriter) {
 			schedule.SkipExercise(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, key, bad))
 		})
+		assertGuidedStatus(t, http.StatusBadRequest, func(w http.ResponseWriter) {
+			schedule.RemoveExerciseSet(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, key, bad))
+		})
 	}
 
 	// The header key must match the body key, as on every training mutation.
@@ -42,5 +48,8 @@ func TestSwapAndSkipExerciseHandlers(t *testing.T) {
 	})
 	assertGuidedStatus(t, http.StatusUnprocessableEntity, func(w http.ResponseWriter) {
 		schedule.SkipExercise(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, "another-key", params))
+	})
+	assertGuidedStatus(t, http.StatusUnprocessableEntity, func(w http.ResponseWriter) {
+		schedule.RemoveExerciseSet(w, guidedHandlerRequest(t, http.MethodPost, "/", skip, userID, "another-key", params))
 	})
 }

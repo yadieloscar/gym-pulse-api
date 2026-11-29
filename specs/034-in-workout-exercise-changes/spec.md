@@ -77,3 +77,21 @@ The athlete is short on time and drops one exercise so the workout can finish as
 ## Rollout
 
 Additive routes, contract 1.14.0, no migration. API first; the app sibling treats a missing route as "not available yet".
+
+## Amendment A1 - Remove one set during a workout (2026-11-28)
+
+Owner, mid-workout: "I also need to be able to edit sets and reps"; asked which part was missing,
+the owner chose removing a set, and said yes to the API change after the app could only remove
+sets it had added itself. Sibling: app spec 041, Amendment A4.
+
+- **A1-FR-001**: `POST /api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/remove-set`
+  (contract 1.21.0, additive) removes the last set of that exercise for this date only. Same body,
+  idempotency, revision check, and ownership rules as skip.
+- **A1-FR-002**: The last set must have no performed result; a logged last set answers 422. A
+  ticked-then-unticked set is open, and its emptied result is removed with it.
+- **A1-FR-003**: An exercise keeps at least one set; its only set answers 422 and the athlete
+  skips the exercise instead.
+- **A1-FR-004**: The other sets keep their numbers, no exercise changes position, and the program
+  and other dates never change.
+- **Rollout**: additive; no migration. Deploy before the app change that calls it. An older server
+  answers 404 without the error envelope and the app then does not offer the action.
