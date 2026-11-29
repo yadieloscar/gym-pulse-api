@@ -138,5 +138,7 @@ func fixtureCatalog() []model.CatalogExercise {
 	add(114, "Rotary Torso", "core", "strength", &isolation, 11, "core", "core", "machines", "low", "")
 	add(115, "Pallof Press", "core", "strength", &isolation, 12, "core", "core", "machines", "low", "")
 	add(116, "SkiErg", "cardio", "cardio", nil, 13, "locomotion", "full_body", "cardio_machine", "low", "")
+	// Migration 054.
+	add(117, "Machine Low Row", "pull", "strength", &compound, 24, "horizontal_pull", "back", "machines", "low", "")
 	return out
 }
