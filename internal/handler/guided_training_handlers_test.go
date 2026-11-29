@@ -368,6 +368,10 @@ func (guidedScheduleService) SwapExercise(context.Context, uuid.UUID, uuid.UUID,
 	return &model.ScheduledWorkout{}, nil
 }
 
+func (guidedScheduleService) RemoveExerciseSet(context.Context, uuid.UUID, uuid.UUID, int, model.RevisionRequest) (*model.ScheduledWorkout, error) {
+	return &model.ScheduledWorkout{}, nil
+}
+
 func (guidedScheduleService) SkipExercise(context.Context, uuid.UUID, uuid.UUID, int, model.RevisionRequest) (*model.ScheduledWorkout, error) {
 	return &model.ScheduledWorkout{}, nil
 }

@@ -5647,6 +5647,39 @@ paths:
       summary: Complete scheduled workout
       tags:
       - goal-training
+  /api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/remove-set:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Stable operation key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Exercise position in the workout
+        in: path
+        name: exercise_order
+        required: true
+        type: integer
+      - description: Revision
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.RevisionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.ScheduledWorkout'
+      security:
+      - BearerAuth: []
+      summary: Remove the last set of an exercise in a scheduled workout
+      tags:
+      - goal-training
   /api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/skip:
     post:
       consumes:

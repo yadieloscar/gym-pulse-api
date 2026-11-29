@@ -25,6 +25,7 @@ type ScheduleService interface {
 	PatchSetTarget(ctx context.Context, userID, workoutID, setID uuid.UUID, req model.PatchScheduledSetTargetRequest) (*model.ScheduledWorkout, error)
 	SwapExercise(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, req model.SwapScheduledExerciseRequest) (*model.ScheduledWorkout, error)
 	SkipExercise(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, req model.RevisionRequest) (*model.ScheduledWorkout, error)
+	RemoveExerciseSet(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, req model.RevisionRequest) (*model.ScheduledWorkout, error)
 	RecoverToday(ctx context.Context, userID uuid.UUID, req model.RecoverScheduledWorkoutRequest) (*model.ScheduledWorkout, error)
 	PutRequiredSet(ctx context.Context, userID, workoutID, setID uuid.UUID, req model.SetMutationRequest) (*model.ScheduledWorkout, error)
 	AddExtraSet(ctx context.Context, userID, workoutID uuid.UUID, req model.ExtraSetRequest) (*model.ScheduledWorkout, error)
@@ -448,6 +449,30 @@ func (s *scheduleService) SkipExercise(ctx context.Context, userID, workoutID uu
 	}
 	result, _, err := s.mutations.SkipScheduledExercise(ctx, userID, workoutID, exerciseOrder, req.ExpectedRevision, model.IdempotencyRecord{
 		Scope: "scheduled-workouts/exercise-skip", OperationKey: req.OperationKey, RequestHash: hash,
+		ResponseStatus: 200, ResourceType: "scheduled_workout",
+	})
+	return result, err
+}
+
+// RemoveExerciseSet takes the last, unperformed set off one exercise of a
+// dated workout (contract 1.21.0).
+func (s *scheduleService) RemoveExerciseSet(ctx context.Context, userID, workoutID uuid.UUID, exerciseOrder int, req model.RevisionRequest) (*model.ScheduledWorkout, error) {
+	if err := s.validator.Struct(req); err != nil {
+		return nil, &model.ValidationError{Message: "operation_key and expected_revision are required", Field: "body"}
+	}
+	if err := s.exerciseChangeAllowed(ctx, userID, workoutID, exerciseOrder); err != nil {
+		return nil, err
+	}
+	hash, err := hashPayload(struct {
+		WorkoutID     uuid.UUID
+		ExerciseOrder int
+		Request       model.RevisionRequest
+	}{workoutID, exerciseOrder, req})
+	if err != nil {
+		return nil, err
+	}
+	result, _, err := s.mutations.RemoveScheduledSet(ctx, userID, workoutID, exerciseOrder, req.ExpectedRevision, model.IdempotencyRecord{
+		Scope: "scheduled-workouts/exercise-remove-set", OperationKey: req.OperationKey, RequestHash: hash,
 		ResponseStatus: 200, ResourceType: "scheduled_workout",
 	})
 	return result, err

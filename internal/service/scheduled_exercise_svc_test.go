@@ -30,6 +30,11 @@ func (c *exerciseChangeCapture) SkipScheduledExercise(_ context.Context, _, work
 	return &model.ScheduledWorkout{ID: workoutID, Revision: expected + 1}, false, nil
 }
 
+func (c *exerciseChangeCapture) RemoveScheduledSet(_ context.Context, _, workoutID uuid.UUID, order int, expected int64, record model.IdempotencyRecord) (*model.ScheduledWorkout, bool, error) {
+	c.records, c.order = append(c.records, record), order
+	return &model.ScheduledWorkout{ID: workoutID, Revision: expected + 1}, false, nil
+}
+
 func exerciseChangeService(t *testing.T, mutations dao.TrainingMutationDAO, workouts ...model.ScheduledWorkout) ScheduleService {
 	t.Helper()
 	schedules := newCoverageScheduleRepo()
@@ -64,7 +69,11 @@ func TestSwapAndSkipExerciseReachTheMutationStore(t *testing.T) {
 	if err != nil || skipped.Revision != 6 || capture.order != 3 {
 		t.Fatalf("skip: %+v %v order=%d", skipped, err, capture.order)
 	}
-	want := []string{"scheduled-workouts/exercise-swap", "scheduled-workouts/exercise-skip"}
+	removed, err := svc.RemoveExerciseSet(ctx, userID, workout.ID, 1, model.RevisionRequest{OperationKey: "remove-1", ExpectedRevision: 6})
+	if err != nil || removed.Revision != 7 || capture.order != 1 {
+		t.Fatalf("remove set: %+v %v order=%d", removed, err, capture.order)
+	}
+	want := []string{"scheduled-workouts/exercise-swap", "scheduled-workouts/exercise-skip", "scheduled-workouts/exercise-remove-set"}
 	for i, record := range capture.records {
 		if record.Scope != want[i] || record.RequestHash == "" || record.ResponseStatus != 200 || record.ResourceType != "scheduled_workout" {
 			t.Fatalf("record %d = %+v", i, record)
@@ -96,7 +105,19 @@ func TestSwapAndSkipExerciseRefuseBadRequests(t *testing.T) {
 	if _, err := svc.SkipExercise(ctx, userID, sport.ID, 1, revision); !errors.As(err, &validation) || validation.Field != "kind" {
 		t.Fatalf("a sport session: %v", err)
 	}
+	if _, err := svc.RemoveExerciseSet(ctx, userID, gym.ID, 1, model.RevisionRequest{}); !errors.As(err, &validation) {
+		t.Fatalf("a set removal without a revision: %v", err)
+	}
+	if _, err := svc.RemoveExerciseSet(ctx, userID, gym.ID, 0, revision); !errors.As(err, &validation) || validation.Field != "exercise_order" {
+		t.Fatalf("a set removal at exercise order zero: %v", err)
+	}
+	if _, err := svc.RemoveExerciseSet(ctx, userID, sport.ID, 1, revision); !errors.As(err, &validation) || validation.Field != "kind" {
+		t.Fatalf("a set removal on a sport session: %v", err)
+	}
 	var notFound *model.NotFoundError
+	if _, err := svc.RemoveExerciseSet(ctx, userID, uuid.New(), 1, revision); !errors.As(err, &notFound) {
+		t.Fatalf("a set removal on an unknown workout: %v", err)
+	}
 	if _, err := svc.SwapExercise(ctx, userID, uuid.New(), 1, swap); !errors.As(err, &notFound) {
 		t.Fatalf("an unknown workout: %v", err)
 	}
@@ -107,5 +128,8 @@ func TestSwapAndSkipExerciseRefuseBadRequests(t *testing.T) {
 	withoutStore := exerciseChangeService(t, nil, gym)
 	if _, err := withoutStore.SkipExercise(ctx, userID, gym.ID, 1, revision); err == nil {
 		t.Fatal("an exercise change without the mutation store succeeded")
+	}
+	if _, err := withoutStore.RemoveExerciseSet(ctx, userID, gym.ID, 1, revision); err == nil {
+		t.Fatal("a set removal without the mutation store succeeded")
 	}
 }

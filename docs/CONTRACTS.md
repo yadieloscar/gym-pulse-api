@@ -1099,6 +1099,24 @@ errors match the swap route.
 A server older than 1.14.0 has neither route and answers 404 without the JSON
 error envelope; clients treat that as "not available yet".
 
+#### `POST /api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/remove-set` (contract 1.21.0)
+
+```json
+{ "operation_key": "remove-set-123", "expected_revision": 4 }
+```
+Removes the last set of one exercise, for this date only. Additive in contract
+1.21.0. The set must have no performed result: when the exercise's last set is
+already logged the answer is 422 (`details.field: "exercise_order"`). An
+exercise keeps at least one set: removing its only set answers 422
+(`details.field: "exercise_order"`); skip the exercise instead. The other sets
+keep their numbers and no exercise changes position. Response 200:
+authoritative `ScheduledWorkout`. The other errors match the swap route (404
+unknown workout or exercise, 409 stale revision or finished workout with the
+current workout, 422 sport session).
+
+A server older than 1.21.0 does not have this route and answers 404 without
+the JSON error envelope; clients treat that as "not available yet".
+
 #### `POST /api/v1/scheduled-workouts/{id}/skip`
 
 ```json

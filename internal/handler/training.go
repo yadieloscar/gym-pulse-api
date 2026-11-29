@@ -477,6 +477,34 @@ func (h *ScheduleHandler) SkipExercise(w http.ResponseWriter, r *http.Request) {
 	respond(w, resource, err, http.StatusOK)
 }
 
+// RemoveExerciseSet takes the last unperformed set off one exercise for that date only.
+// @Summary Remove the last set of an exercise in a scheduled workout
+// @Tags goal-training
+// @Accept json
+// @Produce json
+// @Param Idempotency-Key header string true "Stable operation key"
+// @Param exercise_order path int true "Exercise position in the workout"
+// @Param body body model.RevisionRequest true "Revision"
+// @Success 200 {object} model.ScheduledWorkout
+// @Security BearerAuth
+// @Router /api/v1/scheduled-workouts/{id}/exercises/{exercise_order}/remove-set [post]
+func (h *ScheduleHandler) RemoveExerciseSet(w http.ResponseWriter, r *http.Request) {
+	workoutID, ok := pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	order, ok := pathExerciseOrder(w, r)
+	if !ok {
+		return
+	}
+	var req model.RevisionRequest
+	if !decodeMutation(w, r, &req, "") || !matchIdempotencyKey(w, r, req.OperationKey) {
+		return
+	}
+	resource, err := h.svc.RemoveExerciseSet(r.Context(), middleware.MustGetUserID(r.Context()), workoutID, order, req)
+	respond(w, resource, err, http.StatusOK)
+}
+
 func pathExerciseOrder(w http.ResponseWriter, r *http.Request) (int, bool) {
 	order, err := strconv.Atoi(chi.URLParam(r, "exercise_order"))
 	if err != nil || order < 1 {

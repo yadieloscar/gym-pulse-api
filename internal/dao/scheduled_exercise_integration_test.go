@@ -239,3 +239,80 @@ func TestAnUntickedSetIsOpenForSkipAndSwap(t *testing.T) {
 		t.Fatalf("%d emptied results were left behind", left)
 	}
 }
+
+func TestRemovingASetTakesTheLastOpenSetOfOneExercise(t *testing.T) {
+	f := newReleaseFixture(t)
+	before := exerciseChangeWorkout(t, f)
+	lift := before.RequiredSets[0].ExerciseName
+	record := func() model.IdempotencyRecord { return releaseRecord("scheduled-workouts/exercise-remove-set") }
+
+	// Row has two open sets: the second leaves, and nothing else moves.
+	after, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 2, before.Revision, record())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := layout(after), []string{"1.1 " + lift, "1.2 " + lift, "2.1 Row", "3.1 Curl"}; !slices.Equal(got, want) {
+		t.Fatalf("sets after removing a Row set = %v, want %v", got, want)
+	}
+	if after.Revision != before.Revision+1 {
+		t.Fatalf("revision = %d, want %d", after.Revision, before.Revision+1)
+	}
+
+	// An exercise keeps one set: its only set is removed by skipping the exercise.
+	var validation *model.ValidationError
+	if _, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 2, after.Revision, record()); !errors.As(err, &validation) || validation.Field != "exercise_order" {
+		t.Fatalf("removing an exercise's only set: %v", err)
+	}
+
+	// The first set of the lift is logged and its last is open: the open one leaves, the logged one stays.
+	logged := after.RequiredSets[0]
+	logSet(t, f, after, logged)
+	after = f.load(t, before.ID)
+	after, _, err = f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 1, after.Revision, record())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := layout(after), []string{"1.1 " + lift, "2.1 Row", "3.1 Curl"}; !slices.Equal(got, want) {
+		t.Fatalf("sets after removing the lift's open set = %v, want %v", got, want)
+	}
+	if !after.RequiredSets[0].Checked || after.RequiredSets[0].ID != logged.ID {
+		t.Fatalf("the logged set changed: %+v", after.RequiredSets[0])
+	}
+}
+
+func TestRemovingASetRefusesLoggedWorkStaleRevisionsAndStrangers(t *testing.T) {
+	f := newReleaseFixture(t)
+	before := exerciseChangeWorkout(t, f)
+	record := func() model.IdempotencyRecord { return releaseRecord("scheduled-workouts/exercise-remove-set") }
+
+	// The last set of the lift is logged: logged work is never removed.
+	logSet(t, f, before, before.RequiredSets[1])
+	current := f.load(t, before.ID)
+	var validation *model.ValidationError
+	if _, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 1, current.Revision, record()); !errors.As(err, &validation) {
+		t.Fatalf("removing a logged last set: %v", err)
+	}
+
+	var conflict *model.ConflictError
+	if _, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 2, current.Revision+7, record()); !errors.As(err, &conflict) {
+		t.Fatalf("a stale revision: %v", err)
+	}
+	var notFound *model.NotFoundError
+	if _, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 9, current.Revision, record()); !errors.As(err, &notFound) {
+		t.Fatalf("an exercise that is not in the workout: %v", err)
+	}
+	if _, _, err := f.mutations.RemoveScheduledSet(f.ctx, uuid.New(), before.ID, 2, current.Revision, record()); !errors.As(err, &notFound) {
+		t.Fatalf("another account's workout: %v", err)
+	}
+
+	// A replay of the same request answers with the first response and removes nothing more.
+	same := record()
+	first, _, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 2, current.Revision, same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, replayed, err := f.mutations.RemoveScheduledSet(f.ctx, f.userID, before.ID, 2, current.Revision, same)
+	if err != nil || !replayed || again.Revision != first.Revision || len(again.RequiredSets) != len(first.RequiredSets) {
+		t.Fatalf("replay = %+v replayed=%v err=%v", again, replayed, err)
+	}
+}

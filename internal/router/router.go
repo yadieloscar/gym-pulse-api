@@ -130,6 +130,7 @@ func New(
 					r.Post("/extra-sets", scheduleHandler.AddExtra)
 					r.Post("/exercises/{exercise_order}/swap", scheduleHandler.SwapExercise)
 					r.Post("/exercises/{exercise_order}/skip", scheduleHandler.SkipExercise)
+					r.Post("/exercises/{exercise_order}/remove-set", scheduleHandler.RemoveExerciseSet)
 					r.Post("/complete", scheduleHandler.Complete)
 					r.Post("/skip", scheduleHandler.Skip)
 					r.Post("/unskip", scheduleHandler.Unskip)
