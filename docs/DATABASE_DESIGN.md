@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **47 tables and 496 supported columns**. For the Supabase-managed
+The current inventory contains **47 tables and 497 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -224,16 +224,18 @@ account deletion leaves this row to the Supabase Admin API, after application an
 | `updated_at` | `timestamptz` | not null; `now()` | Last settings mutation | Private |
 | `palette` | `text` | not null; `'voltLime'` | App color palette | Private |
 | `custom_colors` | `jsonb` | null | The athlete's own colour set: `active`, and four colours each for `dark` and `light` | Private |
+| `saved_colors` | `text[]` | not null; `'{}'` | Up to 24 colours the athlete saved to build sets from, in the order saved | Private |
 
 **Current constraints and indexes**
 
 - Primary key: `user_id`.
 - Check: `palette IN ('obsidianEmber', 'abyssCerulean', 'mossChartreuse', 'voltLime', 'oliveCitrine', 'slateMint', 'irisViolet')`.
 - Check `user_settings_custom_colors_check`: `custom_colors` is null, or a JSON object of at most 1024 bytes. The API validates the shape and each colour.
+- Check `user_settings_saved_colors_check`: at most 24 entries, each `#` and six upper-case hex digits.
 - **Gap**: `weight_unit` and `weekly_goal` are service-validated but not database-checked.
 - Validated FK `user_settings_user_auth_fk`: `user_id → auth.users(id) ON DELETE CASCADE` (017).
 
-**Migration sources**: `005_create_user_settings`, `015_add_settings_palette`, `023_add_settings_palette_moss`, `024_add_settings_palette_directions`, `042_add_settings_palette_iris`, `055_settings_custom_colors`.
+**Migration sources**: `005_create_user_settings`, `015_add_settings_palette`, `023_add_settings_palette_moss`, `024_add_settings_palette_directions`, `042_add_settings_palette_iris`, `055_settings_custom_colors`, `056_settings_saved_colors`.
 
 ### Table: `public.training_profiles`
 

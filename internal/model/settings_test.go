@@ -2,6 +2,7 @@ package model
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -17,8 +18,8 @@ var settingsPalettes = []string{
 
 func TestDefaultUserSettings(t *testing.T) {
 	got := DefaultUserSettings()
-	want := UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime"}
-	if got != want {
+	want := UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime", SavedColors: []string{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("DefaultUserSettings() = %+v, want %+v", got, want)
 	}
 	if err := validator.New().Struct(got); err != nil {
@@ -166,5 +167,41 @@ func TestSettingsCustomColorsMigration(t *testing.T) {
 	}
 	if !strings.Contains(string(down), "DROP COLUMN IF EXISTS custom_colors") {
 		t.Error("down migration must drop custom_colors")
+	}
+}
+
+func TestNormalizeSavedColors(t *testing.T) {
+	got := NormalizeSavedColors([]string{"#ffe600", "#0e1320", "#FFE600", "#0E1320", "#a8005c"})
+	if want := []string{"#FFE600", "#0E1320", "#A8005C"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("NormalizeSavedColors = %v, want %v", got, want)
+	}
+	if got := NormalizeSavedColors(nil); got == nil || len(got) != 0 {
+		t.Errorf("NormalizeSavedColors(nil) = %#v, want an empty list", got)
+	}
+}
+
+func TestSettingsSavedColorsMigration(t *testing.T) {
+	up, err := os.ReadFile("../../migrations/056_settings_saved_colors.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upSQL := string(up)
+	if !strings.Contains(upSQL, "ADD COLUMN IF NOT EXISTS saved_colors TEXT[] NOT NULL DEFAULT '{}';") {
+		t.Error("migration 056 must add saved_colors TEXT[] with an empty default")
+	}
+	if !strings.Contains(upSQL, "cardinality(saved_colors) <= 24") {
+		t.Errorf("migration 056 check must match MaxSavedColors (%d)", MaxSavedColors)
+	}
+	for _, forbidden := range []string{"UPDATE ", "palette_check", "custom_colors"} {
+		if strings.Contains(upSQL, forbidden) {
+			t.Errorf("migration 056 must stay additive, found %q", forbidden)
+		}
+	}
+	down, err := os.ReadFile("../../migrations/056_settings_saved_colors.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(down), "DROP COLUMN IF EXISTS saved_colors") {
+		t.Error("down migration must drop saved_colors")
 	}
 }

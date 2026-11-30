@@ -31,11 +31,11 @@ func (r *settingsDAO) Get(ctx context.Context, userID uuid.UUID) (*model.UserSet
 	s := &model.UserSettings{}
 	var custom []byte
 	err := r.pool.QueryRow(ctx, `
-		SELECT weight_unit, weekly_goal, palette, custom_colors
+		SELECT weight_unit, weekly_goal, palette, custom_colors, saved_colors
 		FROM user_settings
 		WHERE user_id = $1`,
 		userID,
-	).Scan(&s.WeightUnit, &s.WeeklyGoal, &s.Palette, &custom)
+	).Scan(&s.WeightUnit, &s.WeeklyGoal, &s.Palette, &custom, &s.SavedColors)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			defaults := model.DefaultUserSettings()
@@ -81,27 +81,34 @@ func (r *settingsDAO) Patch(ctx context.Context, userID uuid.UUID, req model.Upd
 		}
 		custom = encoded
 	}
+	// A nil list is sent as NULL, which keeps the stored saved colours.
+	var saved []string
+	if req.SavedColors != nil {
+		saved = *req.SavedColors
+	}
 	var stored []byte
 	err := r.pool.QueryRow(ctx, `
-		INSERT INTO user_settings (user_id, weight_unit, weekly_goal, palette, custom_colors)
+		INSERT INTO user_settings (user_id, weight_unit, weekly_goal, palette, custom_colors, saved_colors)
 		VALUES (
 		    $1,
 		    COALESCE($2::text, $5::text),
 		    COALESCE($3::integer, $6::integer),
 		    COALESCE($4::text, $7::text),
-		    $8::jsonb
+		    $8::jsonb,
+		    COALESCE($9::text[], '{}')
 		)
 		ON CONFLICT (user_id) DO UPDATE
 		SET weight_unit = COALESCE($2::text, user_settings.weight_unit),
 		    weekly_goal = COALESCE($3::integer, user_settings.weekly_goal),
 		    palette = COALESCE($4::text, user_settings.palette),
 		    custom_colors = COALESCE($8::jsonb, user_settings.custom_colors),
+		    saved_colors = COALESCE($9::text[], user_settings.saved_colors),
 		    updated_at = now()
-		RETURNING weight_unit, weekly_goal, palette, custom_colors`,
+		RETURNING weight_unit, weekly_goal, palette, custom_colors, saved_colors`,
 		userID, req.WeightUnit, req.WeeklyGoal, req.Palette,
 		defaults.WeightUnit, defaults.WeeklyGoal, defaults.Palette,
-		custom,
-	).Scan(&settings.WeightUnit, &settings.WeeklyGoal, &settings.Palette, &stored)
+		custom, saved,
+	).Scan(&settings.WeightUnit, &settings.WeeklyGoal, &settings.Palette, &stored, &settings.SavedColors)
 	if err != nil {
 		return nil, fmt.Errorf("patching user settings: %w", err)
 	}
