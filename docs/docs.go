@@ -9905,6 +9905,14 @@ const docTemplate = `{
                         "irisViolet"
                     ]
                 },
+                "saved_colors": {
+                    "description": "SavedColors replaces the whole list when present ([] clears it).",
+                    "type": "array",
+                    "maxItems": 24,
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "weekly_goal": {
                     "type": "integer",
                     "maximum": 7,
@@ -9966,6 +9974,13 @@ const docTemplate = `{
                         "slateMint",
                         "irisViolet"
                     ]
+                },
+                "saved_colors": {
+                    "description": "SavedColors is always present in a response, empty until the athlete\nsaves a colour (contract 1.23.0). Its presence tells the app this API\nstores them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "weekly_goal": {
                     "type": "integer",

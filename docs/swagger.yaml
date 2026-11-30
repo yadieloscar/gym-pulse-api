@@ -3063,6 +3063,12 @@ definitions:
         - slateMint
         - irisViolet
         type: string
+      saved_colors:
+        description: SavedColors replaces the whole list when present ([] clears it).
+        items:
+          type: string
+        maxItems: 24
+        type: array
       weekly_goal:
         maximum: 7
         minimum: 1
@@ -3104,6 +3110,14 @@ definitions:
         - slateMint
         - irisViolet
         type: string
+      saved_colors:
+        description: |-
+          SavedColors is always present in a response, empty until the athlete
+          saves a colour (contract 1.23.0). Its presence tells the app this API
+          stores them.
+        items:
+          type: string
+        type: array
       weekly_goal:
         maximum: 7
         minimum: 1

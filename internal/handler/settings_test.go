@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/go-playground/validator/v10"
@@ -53,6 +54,9 @@ func (d *memorySettingsDAO) Patch(_ context.Context, _ uuid.UUID, req model.Upda
 	if req.CustomColors != nil {
 		d.stored.CustomColors = req.CustomColors
 	}
+	if req.SavedColors != nil {
+		d.stored.SavedColors = *req.SavedColors
+	}
 	got := *d.stored
 	return &got, nil
 }
@@ -73,8 +77,8 @@ func TestSettingsHandler_Palettes(t *testing.T) {
 		}
 		var got model.UserSettings
 		decodeBody(t, rec, &got)
-		want := model.UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime"}
-		if got != want {
+		want := model.UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime", SavedColors: []string{}}
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("defaults = %+v, want %+v", got, want)
 		}
 	})
@@ -112,8 +116,8 @@ func TestSettingsHandler_Palettes(t *testing.T) {
 			}
 			var got model.UserSettings
 			decodeBody(t, rec, &got)
-			want := model.UserSettings{WeightUnit: "kg", WeeklyGoal: 4, Palette: palette}
-			if got != want {
+			want := model.UserSettings{WeightUnit: "kg", WeeklyGoal: 4, Palette: palette, SavedColors: []string{}}
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("PUT response = %+v, want %+v", got, want)
 			}
 
@@ -121,7 +125,7 @@ func TestSettingsHandler_Palettes(t *testing.T) {
 			h.Get(read, newReq(t, "GET", "/", nil, uid))
 			var stored model.UserSettings
 			decodeBody(t, read, &stored)
-			if stored != want {
+			if !reflect.DeepEqual(stored, want) {
 				t.Errorf("GET after PUT = %+v, want %+v", stored, want)
 			}
 		})
@@ -366,6 +370,72 @@ func TestSettingsHandler_CustomColors(t *testing.T) {
 			decodeBody(t, read, &stored)
 			if stored.Palette != "voltLime" || stored.CustomColors != nil {
 				t.Errorf("a refused update stored something: %+v", stored)
+			}
+		})
+	}
+}
+
+func TestSettingsHandler_SavedColors(t *testing.T) {
+	uid := uuid.New()
+	newHandler := func() *SettingsHandler {
+		return NewSettingsHandler(service.NewSettingsService(&memorySettingsDAO{}, validator.New()))
+	}
+
+	t.Run("GET always carries saved_colors, empty before a save", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		newHandler().Get(rec, newReq(t, "GET", "/", nil, uid))
+		var got map[string]any
+		decodeBody(t, rec, &got)
+		value, present := got["saved_colors"].([]any)
+		if !present || len(value) != 0 {
+			t.Errorf("saved_colors = %v, want an explicit []", got["saved_colors"])
+		}
+	})
+
+	t.Run("PUT stores the list upper case without repeats, and other updates keep it", func(t *testing.T) {
+		h := newHandler()
+		rec := httptest.NewRecorder()
+		h.Update(rec, newReq(t, "PUT", "/", map[string]any{"saved_colors": []string{"#ffe600", "#0E1320", "#FFE600"}}, uid))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var got model.UserSettings
+		decodeBody(t, rec, &got)
+		if want := []string{"#FFE600", "#0E1320"}; !reflect.DeepEqual(got.SavedColors, want) {
+			t.Fatalf("saved_colors = %v, want %v", got.SavedColors, want)
+		}
+		for _, body := range []map[string]any{{"palette": "irisViolet"}, {"weekly_goal": 3, "saved_colors": nil}} {
+			rec = httptest.NewRecorder()
+			h.Update(rec, newReq(t, "PUT", "/", body, uid))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		}
+		read := httptest.NewRecorder()
+		h.Get(read, newReq(t, "GET", "/", nil, uid))
+		var stored model.UserSettings
+		decodeBody(t, read, &stored)
+		if len(stored.SavedColors) != 2 {
+			t.Errorf("an update without saved_colors dropped them: %v", stored.SavedColors)
+		}
+		rec = httptest.NewRecorder()
+		h.Update(rec, newReq(t, "PUT", "/", map[string]any{"saved_colors": []string{}}, uid))
+		decodeBody(t, rec, &got)
+		if rec.Code != http.StatusOK || len(got.SavedColors) != 0 {
+			t.Errorf("PUT [] did not clear: status=%d %v", rec.Code, got.SavedColors)
+		}
+	})
+
+	tooMany := make([]string, model.MaxSavedColors+1)
+	for i := range tooMany {
+		tooMany[i] = "#000000"
+	}
+	for name, colors := range map[string][]string{"three digits": {"#FFF"}, "a name": {"yellow"}, "alpha": {"#FFE600FF"}, "too many": tooMany} {
+		t.Run("PUT "+name+" -> 422", func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			newHandler().Update(rec, newReq(t, "PUT", "/", map[string]any{"saved_colors": colors}, uid))
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("status=%d body=%s", rec.Code, rec.Body.String())
 			}
 		})
 	}

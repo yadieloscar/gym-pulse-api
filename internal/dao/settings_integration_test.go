@@ -4,6 +4,7 @@ package dao
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -22,8 +23,8 @@ func TestSettingsDefaultsForAccountWithoutRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	want := model.UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime"}
-	if *got != want {
+	want := model.UserSettings{WeightUnit: "lb", WeeklyGoal: 5, Palette: "voltLime", SavedColors: []string{}}
+	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("Get with no row = %+v, want %+v", *got, want)
 	}
 	var rows int
@@ -40,8 +41,8 @@ func TestSettingsDefaultsForAccountWithoutRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Patch: %v", err)
 	}
-	want = model.UserSettings{WeightUnit: "lb", WeeklyGoal: 3, Palette: "voltLime"}
-	if *got != want {
+	want = model.UserSettings{WeightUnit: "lb", WeeklyGoal: 3, Palette: "voltLime", SavedColors: []string{}}
+	if !reflect.DeepEqual(*got, want) {
 		t.Errorf("first Patch = %+v, want %+v", *got, want)
 	}
 }
@@ -75,20 +76,20 @@ func TestSettingsStoresEveryAcceptedPalette(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Patch(%q): %v", palette, err)
 		}
-		want := model.UserSettings{WeightUnit: "kg", WeeklyGoal: 4, Palette: palette}
-		if *got != want {
+		want := model.UserSettings{WeightUnit: "kg", WeeklyGoal: 4, Palette: palette, SavedColors: []string{}}
+		if !reflect.DeepEqual(*got, want) {
 			t.Errorf("Patch(%q) = %+v, want %+v", palette, *got, want)
 		}
 		read, err := settings.Get(f.ctx, f.userID)
 		if err != nil {
 			t.Fatalf("Get after Patch(%q): %v", palette, err)
 		}
-		if *read != want {
+		if !reflect.DeepEqual(*read, want) {
 			t.Errorf("Get after Patch(%q) = %+v, want %+v", palette, *read, want)
 		}
 	}
 
-	if err := settings.Upsert(f.ctx, f.userID, &model.UserSettings{WeightUnit: "lb", WeeklyGoal: 2, Palette: "irisViolet"}); err != nil {
+	if err := settings.Upsert(f.ctx, f.userID, &model.UserSettings{WeightUnit: "lb", WeeklyGoal: 2, Palette: "irisViolet", SavedColors: []string{}}); err != nil {
 		t.Fatalf("Upsert irisViolet: %v", err)
 	}
 }
@@ -189,6 +190,52 @@ func TestSettingsCustomColorsCheckRejectsNonObjects(t *testing.T) {
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "user_settings_custom_colors_check" {
 			t.Errorf("custom_colors %.20s: error = %v, want a user_settings_custom_colors_check violation", value, err)
+		}
+	}
+}
+
+func TestSettingsSavedColorsRoundTrip(t *testing.T) {
+	f := newMobilityFixture(t)
+	settings := NewSettingsDAO(f.pool)
+
+	got, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{Palette: settingsStrPtr("irisViolet")})
+	if err != nil {
+		t.Fatalf("seed Patch: %v", err)
+	}
+	if got.SavedColors == nil || len(got.SavedColors) != 0 {
+		t.Fatalf("saved colors before a save = %#v, want an empty list", got.SavedColors)
+	}
+	colors := []string{"#FFE600", "#0E1320"}
+	if got, err = settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{SavedColors: &colors}); err != nil || !reflect.DeepEqual(got.SavedColors, colors) {
+		t.Fatalf("Patch saved colors = %v, %v", got, err)
+	}
+	goal := 2
+	if _, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{WeeklyGoal: &goal}); err != nil {
+		t.Fatalf("Patch weekly goal: %v", err)
+	}
+	read, err := settings.Get(f.ctx, f.userID)
+	if err != nil || !reflect.DeepEqual(read.SavedColors, colors) || read.Palette != "irisViolet" {
+		t.Fatalf("Get after an unrelated Patch = %+v, %v", read, err)
+	}
+	empty := []string{}
+	if got, err = settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{SavedColors: &empty}); err != nil || len(got.SavedColors) != 0 {
+		t.Errorf("Patch [] = %v, %v", got, err)
+	}
+}
+
+func TestSettingsSavedColorsFirstWriteAndCheck(t *testing.T) {
+	f := newMobilityFixture(t)
+	settings := NewSettingsDAO(f.pool)
+	colors := []string{"#A8005C"}
+	got, err := settings.Patch(f.ctx, f.userID, model.UpdateUserSettingsRequest{SavedColors: &colors})
+	if err != nil || got.Palette != "voltLime" || !reflect.DeepEqual(got.SavedColors, colors) {
+		t.Fatalf("first write = %+v, %v", got, err)
+	}
+	for _, value := range []string{`{"#fff000"}`, `{"yellow"}`, `{` + strings.TrimSuffix(strings.Repeat(`"#000000",`, 25), ",") + `}`} {
+		_, err := f.pool.Exec(f.ctx, `UPDATE user_settings SET saved_colors = $2::text[] WHERE user_id = $1`, f.userID, value)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "user_settings_saved_colors_check" {
+			t.Errorf("saved_colors %.24s: error = %v, want a user_settings_saved_colors_check violation", value, err)
 		}
 	}
 }

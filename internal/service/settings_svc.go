@@ -35,6 +35,10 @@ func (s *settingsService) Update(ctx context.Context, userID uuid.UUID, req mode
 	if req.CustomColors != nil {
 		req.CustomColors.Normalize()
 	}
+	if req.SavedColors != nil {
+		normalized := model.NormalizeSavedColors(*req.SavedColors)
+		req.SavedColors = &normalized
+	}
 
 	return s.repo.Patch(ctx, userID, req)
 }

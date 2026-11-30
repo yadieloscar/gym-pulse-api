@@ -139,6 +139,26 @@ else
   bad "malformed colour expected 422 VALIDATION_ERROR, got $resp" "$body"
 fi
 
+# ---------- 2d. settings: saved colours (contract 1.23.0) ----------
+step "2d. PUT /api/v1/settings stores saved_colors upper case without repeats"
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" -d '{"saved_colors":["#ffe600","#0E1320","#FFE600"]}')
+keep=$(curl -s -o /tmp/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"voltLime"}')
+body=$(cat /tmp/smoke.keep)
+if [ "$resp" = "200" ] && [ "$keep" = "200" ] && python3 -c "import json,sys; assert json.loads(sys.argv[1])['saved_colors']==['#FFE600','#0E1320']" "$body" 2>/dev/null; then
+  ok "saved_colors stored and kept by a palette-only update"
+else
+  bad "saved_colors not stored or not kept (put=$resp keep=$keep)" "$body"
+fi
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  "${auth[@]}" -H "Content-Type: application/json" -d '{"saved_colors":["#FFF"]}')
+if [ "$resp" = "422" ]; then
+  ok "malformed saved colour → 422"
+else
+  bad "malformed saved colour expected 422, got $resp" "$(cat /tmp/smoke.body)"
+fi
+
 # ---------- 3. settings: weekly_goal=1 must succeed ----------
 step "3. PUT /api/v1/settings with weekly_goal=1 should 200 (onboarding regression)"
 resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \

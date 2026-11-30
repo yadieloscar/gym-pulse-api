@@ -95,7 +95,7 @@ Response 200:
 { "weight_unit": "lb" | "kg", "weekly_goal": 1..7, "palette": "obsidianEmber" | "abyssCerulean" | "mossChartreuse" | "voltLime" | "oliveCitrine" | "slateMint" | "irisViolet" }
 ```
 An account that has never saved settings reads the defaults
-`{ "weight_unit": "lb", "weekly_goal": 5, "palette": "voltLime", "custom_colors": null }`.
+`{ "weight_unit": "lb", "weekly_goal": 5, "palette": "voltLime", "custom_colors": null, "saved_colors": [] }`.
 
 Contract 1.22.0 (additive) adds `custom_colors`, the athlete's one saved colour
 set. It is always present in the response: `null` until the athlete saves one,
@@ -117,6 +117,13 @@ otherwise
   "this server does not store colour sets" and keeps the set on the device.
 - The server stores the colours as given. It does not judge readability; the
   client checks contrast before it saves and again before it draws.
+
+Contract 1.23.0 (additive) adds `saved_colors`: up to 24 colours the athlete
+saved to reuse while building their colour set, in the order saved, for
+example `["#FFE600", "#0E1320"]`. It is always present: `[]` until the athlete
+saves one. Each is `#` and six upper-case hex digits, with no repeats. A server
+older than 1.23.0 omits the key; a client treats a missing key as "this server
+does not store saved colours" and keeps them on the device.
 
 Contract 1.9.0 (additive) adds the palette value `irisViolet` and changes the
 default palette from `obsidianEmber` to `voltLime`. Stored palettes are not
@@ -145,6 +152,14 @@ stored: at least one of `dark` and `light` is an object; an object has all of
 (no three-digit form, no alpha, no names). `active` defaults to `false` when
 omitted. Colours are stored and returned in upper case. A first write that
 carries only `custom_colors` stores the defaults for the other fields.
+
+Contract 1.23.0 (additive): the body may also carry `saved_colors`, a list
+that replaces the whole stored list; `[]` clears it, and a body that omits it
+or sends `null` keeps it. Rules, each `422 VALIDATION_ERROR` with
+`details.field = "body"` and nothing stored: at most 24 entries; each is `#`
+and six hex digits. Colours are stored upper case, and a repeat (after upper
+casing) is dropped, keeping the first. A first write that carries only
+`saved_colors` stores the defaults for the other fields.
 
 `irisViolet` is accepted since contract 1.9.0. A first write that omits a
 field stores that field's default (`lb`, `5`, `voltLime`). Any other palette

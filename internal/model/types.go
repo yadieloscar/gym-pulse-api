@@ -116,6 +116,29 @@ type UserSettings struct {
 	// CustomColors is always present in a response: null until the athlete
 	// saves a colour set. Its presence tells the app this API stores one.
 	CustomColors *CustomColors `json:"custom_colors" validate:"omitempty"`
+	// SavedColors is always present in a response, empty until the athlete
+	// saves a colour (contract 1.23.0). Its presence tells the app this API
+	// stores them.
+	SavedColors []string `json:"saved_colors"`
+}
+
+// MaxSavedColors is how many colours an athlete can keep for building sets.
+const MaxSavedColors = 24
+
+// NormalizeSavedColors uppercases each colour and drops repeats, keeping the
+// order the athlete saved them in.
+func NormalizeSavedColors(colors []string) []string {
+	out := make([]string, 0, len(colors))
+	seen := make(map[string]bool, len(colors))
+	for _, color := range colors {
+		upper := strings.ToUpper(color)
+		if seen[upper] {
+			continue
+		}
+		seen[upper] = true
+		out = append(out, upper)
+	}
+	return out
 }
 
 // UpdateUserSettingsRequest is a partial update: an omitted or null field
@@ -125,15 +148,18 @@ type UpdateUserSettingsRequest struct {
 	WeeklyGoal   *int          `json:"weekly_goal,omitempty" validate:"omitempty,min=1,max=7"`
 	Palette      *string       `json:"palette,omitempty" validate:"omitempty,oneof=obsidianEmber abyssCerulean mossChartreuse voltLime oliveCitrine slateMint irisViolet"`
 	CustomColors *CustomColors `json:"custom_colors,omitempty" validate:"omitempty"`
+	// SavedColors replaces the whole list when present ([] clears it).
+	SavedColors *[]string `json:"saved_colors,omitempty" validate:"omitempty,max=24,dive,len=7,hexcolor"`
 }
 
 // DefaultUserSettings returns the settings an account reads before it has
 // stored any, and the values a first partial write fills in for omitted fields.
 func DefaultUserSettings() UserSettings {
 	return UserSettings{
-		WeightUnit: "lb",
-		WeeklyGoal: 5,
-		Palette:    "voltLime",
+		WeightUnit:  "lb",
+		WeeklyGoal:  5,
+		Palette:     "voltLime",
+		SavedColors: []string{},
 	}
 }
 
