@@ -68,12 +68,12 @@ func insertLayoutSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID, sess
 		}
 		batch.Queue(`
 			INSERT INTO scheduled_workouts (user_id, program_id, program_workout_id, date, slot_date, name, sequence_position, status,
-				kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,'planned',$8,$9,$10,$11,$12,$13)
+				kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, sport_intensity)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'planned',$8,$9,$10,$11,$12,$13,$14)
 			ON CONFLICT (program_workout_id, slot_date) WHERE program_workout_id IS NOT NULL AND slot_date IS NOT NULL DO NOTHING
 			RETURNING id, revision, created_at, updated_at`, userID, w.ProgramID, w.ProgramWorkoutID,
 			w.Date, w.SlotDate, w.Name, w.SequencePosition,
-			w.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes)
+			w.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes, sport.Intensity)
 	}
 	results := tx.SendBatch(ctx, batch)
 	// taken marks a slot another session already holds.

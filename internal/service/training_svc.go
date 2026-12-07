@@ -404,6 +404,12 @@ func validateProgramShape(goal string, workouts []model.ProgramWorkout) error {
 			if workout.Sport != nil {
 				return &model.ValidationError{Message: "exercise workouts cannot carry a sport target", Field: "workouts"}
 			}
+			if len(workout.WeekTargets) > 0 {
+				return &model.ValidationError{Message: "week_targets are only allowed on a sport session", Field: "workouts"}
+			}
+			// A unit saved as an exercise workout drops the entries it stored
+			// as a sport session.
+			workout.WeekTargets = model.WeekTargetList{}
 			if len(workout.Exercises) == 0 {
 				return &model.ValidationError{Message: "invalid program workout", Field: "workouts"}
 			}
@@ -477,6 +483,18 @@ func validateSportUnit(workout *model.ProgramWorkout) error {
 		if *sport.TargetDistanceMeters < 1 || *sport.TargetDistanceMeters > 1000000 {
 			return &model.ValidationError{Message: "target_distance_meters must be between 1 and 1000000", Field: "workouts"}
 		}
+	}
+	if sport.Intensity != nil {
+		switch *sport.Intensity {
+		case "":
+			sport.Intensity = nil
+		case model.IntensityEasy:
+		default:
+			return &model.ValidationError{Message: "intensity must be easy", Field: "workouts"}
+		}
+	}
+	if err := model.ValidateWeekTargets(workout.WeekTargets); err != nil {
+		return err
 	}
 	if sport.Notes != nil {
 		trimmed := strings.TrimSpace(*sport.Notes)

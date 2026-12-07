@@ -1399,6 +1399,9 @@ run = uuid.uuid4().hex[:8]
 today = datetime.datetime.now(datetime.timezone.utc).date()
 tomorrow = (today + datetime.timedelta(days=1)).isoformat()
 exercise = {"name": "Squat", "category": "legs", "modality": "strength", "exercise_order": 1, "target_sets": 2, "target_reps": 5}
+# The first Saturday the started program can reach, and that week's shorter target.
+first_saturday = today + datetime.timedelta(days=1 + (6 - (today.isoweekday() % 7 + 1)) % 7)
+short_week = {"week_start": (first_saturday - datetime.timedelta(days=5)).isoformat(), "target_duration_minutes": 45, "recovery": True}
 
 status, programs = call("GET", "/api/v1/programs")
 check(status == 200, "program list", programs)
@@ -1413,10 +1416,20 @@ status, saved = call("POST", "/api/v1/programs", {
         {"name": "Push", "sequence_position": 1, "weekdays": [1], "exercises": [exercise]},
         {"name": "Pull", "sequence_position": 2, "weekdays": [3, 5], "exercises": [exercise]},
         {"kind": "sport", "name": "Volleyball", "sequence_position": 3, "weekdays": [6],
-         "sport": {"sport_id": "volleyball", "sport_name": "Volleyball", "target_duration_minutes": 90}},
+         "sport": {"sport_id": "volleyball", "sport_name": "Volleyball", "target_duration_minutes": 90, "intensity": "easy"},
+         "week_targets": [short_week]},
     ]}, key)
 check(status == 201 and saved["active"] is False, "save with active:false", saved)
 check([u["weekdays"] for u in saved["workouts"]] == [[1], [3, 5], [6]], "weekdays stored", saved)
+# Week-by-week sport targets (contract 1.24.0).
+check([u.get("week_targets") for u in saved["workouts"]] == [[], [], [short_week]], "week_targets stored on the sport unit only", saved)
+check(saved["workouts"][2]["sport"].get("intensity") == "easy", "sport intensity stored", saved)
+key = "smoke-oap-week-bad-" + run
+status, bad = call("POST", "/api/v1/programs", {"name": "Bad week", "primary_goal": "strength", "active": False, "operation_key": key,
+    "workouts": [{"kind": "sport", "name": "Ride", "sequence_position": 1, "weekdays": [6],
+        "sport": {"sport_id": "cycling", "sport_name": "Cycling", "target_duration_minutes": 60},
+        "week_targets": [dict(short_week, week_start=first_saturday.isoformat())]}]}, key)
+check(status == 422 and bad["details"]["field"] == "workouts", "a week_start that is not a Monday must be 422 workouts", bad)
 status, programs = call("GET", "/api/v1/programs")
 check([p["id"] for p in programs["programs"] if p["active"]] == [p["id"] for p in previous], "saving changed the active program", programs)
 
@@ -1450,6 +1463,10 @@ others = [w for w in schedule["scheduled_workouts"] if w.get("program_id") != sa
 check(len(mine) >= 19 and not others, "the started program owns the future", {"mine": len(mine), "others": others[:2]})
 check(all(weekday(w["date"]) in {"Push": [1], "Pull": [3, 5], "Volleyball": [6]}[w["name"]] for w in mine), "sessions sit on their weekdays", mine[:5])
 check(len({(w["program_workout_id"], w["date"]) for w in mine}) == len(mine), "no duplicate unit-day", mine[:5])
+volleyball = [w for w in mine if w["name"] == "Volleyball"]
+check(all(w["sport"]["target_duration_minutes"] == (45 if w["date"] == first_saturday.isoformat() else 90) for w in volleyball)
+      and any(w["date"] == first_saturday.isoformat() for w in volleyball), "a sport session takes its week's target", volleyball[:3])
+check(all(w["sport"].get("intensity") == "easy" for w in volleyball), "a sport session snapshots intensity", volleyball[:3])
 
 # Move one session; only it changes.
 session = next(w for w in mine if w["name"] == "Pull")

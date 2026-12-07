@@ -230,6 +230,7 @@ func (r *trainingMutationDAO) ReplaceProgram(ctx context.Context, userID uuid.UU
 	}
 
 	keepStoredWeekdays(stored.Workouts, program.Workouts)
+	keepStoredWeekTargets(stored.Workouts, program.Workouts)
 	diff := model.DiffUnits(stored.Workouts, program.Workouts)
 	// An edit to the running program applies from today. A save that starts
 	// or stops the program, or one from a client older than weekdays (placed
@@ -305,6 +306,28 @@ func keepStoredWeekdays(stored, saved []model.ProgramWorkout) {
 	}
 }
 
+// keepStoredWeekTargets handles a save from a client older than week entries:
+// a sport unit the program already has, saved without the week_targets key,
+// keeps the entries it stored. An empty list is a client clearing them. It
+// runs before the units are compared, so such a save does not re-snapshot the
+// unit's sessions.
+func keepStoredWeekTargets(stored, saved []model.ProgramWorkout) {
+	byID := make(map[uuid.UUID]*model.ProgramWorkout, len(stored))
+	for i := range stored {
+		byID[stored[i].ID] = &stored[i]
+	}
+	for i := range saved {
+		unit := &saved[i]
+		if unit.WeekTargets != nil {
+			continue
+		}
+		unit.WeekTargets = model.WeekTargetList{}
+		if prior, ok := byID[unit.ID]; ok && unit.ID != uuid.Nil && unit.IsSport() {
+			unit.WeekTargets = append(unit.WeekTargets, prior.WeekTargets...)
+		}
+	}
+}
+
 // replaceProgramUnits brings the stored units in line with the saved program.
 // It first removes the sessions of removed units from the given date on,
 // because deleting a unit clears the unit reference on its sessions.
@@ -340,18 +363,25 @@ func replaceProgramUnits(ctx context.Context, tx pgx.Tx, userID uuid.UUID, progr
 		}
 		unit.Kind = model.NormalizeUnitKind(unit.Kind)
 		sport := sportColumns(unit.Sport)
+		weekTargets, err := weekTargetColumn(unit.WeekTargets)
+		if err != nil {
+			return err
+		}
 		// A routine key the request left out keeps the stored choice, so a
-		// client older than contract 1.16.0 does not clear it.
+		// client older than contract 1.16.0 does not clear it. Week entries a
+		// request left out were already taken from the stored unit.
 		if _, err := tx.Exec(ctx, `
 			UPDATE program_workouts SET name=$3, preferred_weekday=$4, sequence_position=$5,
 			       kind=$6, sport_id=$7, sport_name=$8, target_duration_minutes=$9,
 			       target_distance_meters=$10, sport_notes=$11, weekdays=$12,
 			       warmup_routine_id=CASE WHEN $13::boolean THEN $14::text ELSE warmup_routine_id END,
-			       cooldown_routine_id=CASE WHEN $15::boolean THEN $16::text ELSE cooldown_routine_id END
+			       cooldown_routine_id=CASE WHEN $15::boolean THEN $16::text ELSE cooldown_routine_id END,
+			       sport_intensity=$17, week_targets=$18
 			WHERE id=$1 AND program_id=$2`, unit.ID, program.ID, unit.Name, unit.PreferredWeekday, unit.SequencePosition,
 			unit.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes, weekdayColumn(unit.Weekdays),
 			unit.WarmupRoutineID.Present, unit.WarmupRoutineID.Value,
-			unit.CooldownRoutineID.Present, unit.CooldownRoutineID.Value); err != nil {
+			unit.CooldownRoutineID.Present, unit.CooldownRoutineID.Value,
+			sport.Intensity, weekTargets); err != nil {
 			return fmt.Errorf("updating program unit: %w", err)
 		}
 		if !rewrite[index] {
@@ -387,6 +417,7 @@ func replaceProgramUnits(ctx context.Context, tx pgx.Tx, userID uuid.UUID, progr
 	for index := range program.Workouts {
 		if current, ok := byID[program.Workouts[index].ID]; ok {
 			program.Workouts[index].Exercises = current.Exercises
+			program.Workouts[index].WeekTargets = current.WeekTargets
 			program.Workouts[index].WarmupRoutineID.Value = current.WarmupRoutineID.Value
 			program.Workouts[index].CooldownRoutineID.Value = current.CooldownRoutineID.Value
 		}
@@ -474,6 +505,10 @@ func syncProgramSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID, store
 	return nil
 }
 
+// slotWeekStart is the Monday of the week a session was laid out in. A session
+// without a slot date (a recover copy) uses its date. The table alias is sw.
+const slotWeekStart = `(COALESCE(sw.slot_date, sw.date) - (EXTRACT(ISODOW FROM COALESCE(sw.slot_date, sw.date))::integer - 1))`
+
 // resnapshotUnitSessions rewrites what the unit's planned unstarted sessions
 // snapshot: name, order, sport target, and required sets. Their dates stay,
 // so a session the athlete moved keeps its date. A session that is under way
@@ -495,12 +530,24 @@ func resnapshotUnitSessions(ctx context.Context, tx pgx.Tx, userID uuid.UUID, un
 	}
 	// Three round trips for every session of the unit, however many there are.
 	sport := sportColumns(unit.Sport)
+	weekTargets, err := weekTargetColumn(unit.WeekTargets)
+	if err != nil {
+		return err
+	}
+	// Each session takes the planned duration of its own week: the unit's
+	// entry for the Monday of its slot date, or the base target without one.
+	// The slot date decides, so a session the athlete moved into another week
+	// keeps the target it was laid out with.
 	if _, err := tx.Exec(ctx, `
-		UPDATE scheduled_workouts SET name=$2, sequence_position=$3, kind=$4, sport_id=$5, sport_name=$6,
-		       target_duration_minutes=$7, target_distance_meters=$8, sport_notes=$9,
-		       revision=revision+1, updated_at=now()
-		WHERE id = ANY($1)`, ids, unit.Name, unit.SequencePosition, model.NormalizeUnitKind(unit.Kind),
-		sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes); err != nil {
+		UPDATE scheduled_workouts sw SET name=$2, sequence_position=$3, kind=$4, sport_id=$5, sport_name=$6,
+		       target_duration_minutes=COALESCE((
+		           SELECT (entry->>'target_duration_minutes')::integer
+		           FROM jsonb_array_elements(COALESCE($11::jsonb, '[]'::jsonb)) AS entry
+		           WHERE (entry->>'week_start')::date = `+slotWeekStart+`), $7),
+		       target_distance_meters=$8, sport_notes=$9, sport_intensity=$10,
+		       revision=sw.revision+1, updated_at=now()
+		WHERE sw.id = ANY($1)`, ids, unit.Name, unit.SequencePosition, model.NormalizeUnitKind(unit.Kind),
+		sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes, sport.Intensity, weekTargets); err != nil {
 		return fmt.Errorf("re-snapshotting sessions: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM scheduled_sets WHERE scheduled_workout_id = ANY($1)`, ids); err != nil {

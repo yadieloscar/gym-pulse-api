@@ -388,6 +388,7 @@ Response 200: `{ "programs": [Program] }`, where `Program` is:
     "id": "<uuid>", "kind": "exercises", "name": "Full Body A", "preferred_weekday": 1,
     "weekdays": [1, 5], "sequence_position": 1,
     "warmup_routine_id": "knee-kit", "cooldown_routine_id": null,
+    "week_targets": [],
     "exercises": [{
       "id": "<uuid>", "catalog_id": "<uuid|null>",
       "source_starter_exercise_id": "<uuid|null>", "name": "Back Squat",
@@ -401,8 +402,13 @@ Response 200: `{ "programs": [Program] }`, where `Program` is:
     "warmup_routine_id": null, "cooldown_routine_id": null,
     "sport": {
       "sport_id": "cycling", "sport_name": "Cycling",
-      "target_duration_minutes": 90, "target_distance_meters": 40000, "notes": null
+      "target_duration_minutes": 90, "target_distance_meters": 40000, "notes": null,
+      "intensity": "easy (omitted when unset)"
     },
+    "week_targets": [
+      { "week_start": "2026-12-07", "target_duration_minutes": 75, "recovery": false },
+      { "week_start": "2026-12-28", "target_duration_minutes": 60, "recovery": true }
+    ],
     "exercises": []
   }],
   "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
@@ -476,6 +482,55 @@ by body area.
   advances the program `revision` and changes no scheduled workout's sets,
   status, or revision.
 
+Week-by-week sport targets (contract 1.24.0, additive): a `sport` unit may
+carry `week_targets`, a planned duration for named weeks, so a session can grow
+from week to week and a week can be marked as a recovery week. The unit keeps
+its one base `sport.target_duration_minutes`; a week without an entry uses it.
+
+```json
+{ "week_start": "2026-12-28", "target_duration_minutes": 60, "recovery": true }
+```
+
+- `week_start` is the `YYYY-MM-DD` **Monday** of a Monday-to-Sunday week.
+  `target_duration_minutes` is 1–1,440. `recovery` (default `false`) says the
+  week is short on purpose; the API stores and returns it and computes nothing
+  from it. A unit holds at most 104 entries, one per week. They are returned
+  oldest week first, whatever order they were sent in.
+- Every program and starter response carries `week_targets` on **every unit**,
+  always an array, `[]` when the unit has none. Its presence tells a client
+  that this contract is supported; a server older than 1.24.0 returns units
+  without it and ignores it on write.
+- `POST /api/v1/programs` stores the entries each unit carries; an omitted key
+  is none.
+- `PUT /api/v1/programs/{id}`: for a unit the program already has (named by
+  its `id`), a key that is **absent or `null` keeps the stored entries**, so a
+  client older than 1.24.0 does not erase them. `[]` clears them. A unit the
+  request adds stores what it carries.
+- An entry on an `exercises` unit, a `week_start` that is not a Monday, a
+  repeated week, a duration out of range, or more than 104 entries is
+  `422 VALIDATION_ERROR` with `details.field = "workouts"`. A unit saved as
+  `exercises` drops the entries it stored as a `sport` unit.
+- A scheduled sport session snapshots, as `sport.target_duration_minutes`, the
+  entry for the week of its layout date, or the base target when that week has
+  no entry. Every path that creates sessions follows this rule: the rolling
+  fill, materialize, regenerate, plan transitions (preview and apply), and
+  program saves. A session moved into another week keeps the target of the
+  week it was laid out in.
+- Saving the active program with changed entries re-snapshots that unit's
+  planned, unstarted sessions dated today or later, each from its own week,
+  under the program-save rules below. Completed, missed, and past sessions do
+  not change. There is no route that edits one dated sport session: editing
+  one week is a program save that changes that week's entry.
+- Starter units, units copied by `from-starter` and `adopt-legacy`, and
+  generated drafts have no entries.
+
+The same contract adds optional `sport.intensity`, whose only value is
+`"easy"`: the session is meant to stay easy. It is omitted when unset; `""` is
+read as unset; any other value is `422 VALIDATION_ERROR` with
+`details.field = "workouts"`. A scheduled sport session snapshots it as
+`sport.intensity`. The API computes nothing from it and returns no flag when a
+logged `perceived_effort` is high; a client may compare the two.
+
 Program size limits: a program has at most 14 workouts, an `exercises` unit at
 most 50 exercises, and `target_sets` is 1–20. `POST /api/v1/programs` and
 `PUT /api/v1/programs/{id}` reject anything larger with `422 VALIDATION_ERROR`
@@ -539,7 +594,7 @@ or later** in the training-profile timezone:
 | --- | --- |
 | Removed | Deleted |
 | `weekdays` changed | Deleted and laid out again on the new weekdays |
-| Name, kind, sport target, exercises, or `sequence_position` changed | Kept on their dates; name and targets re-snapshotted, `revision` + 1 |
+| Name, kind, sport target, `week_targets`, exercises, or `sequence_position` changed | Kept on their dates; name and targets re-snapshotted (a sport session's duration from the entry for its own week), `revision` + 1 |
 | New | Laid out on its weekdays |
 | Unchanged | Untouched, so a session moved with `/move` keeps its date |
 
@@ -825,6 +880,7 @@ Response 200:
   "sport": {
     "sport_id": "cycling", "sport_name": "Cycling",
     "target_duration_minutes": 90, "target_distance_meters": 40000, "notes": null,
+    "intensity": "easy (omitted when unset)",
     "sport_activity_id": "<uuid> (present once completed)",
     "performed_date": "2026-07-20 (present once completed)"
   },
@@ -849,7 +905,9 @@ Response 200:
 Exercise name/category/modality and targets are immutable snapshots. Nullable
 program/catalog IDs are provenance only and deletion never erases history.
 `sport` is present only when `kind` is `sport` (contract 1.2.0). A scheduled
-sport session snapshots its sport target at generation, has empty
+sport session snapshots its sport target at generation (its
+`target_duration_minutes` is the unit's entry for that week when it has one,
+and `intensity` is copied when set; contract 1.24.0, see "Programs"), has empty
 `required_sets`, and only ever holds `planned`, `completed`, or `missed`. It
 becomes `completed` when a sport activity is recorded against it (see "Sport
 activities"), and `sport.sport_activity_id` and `sport.performed_date` then
@@ -1510,6 +1568,12 @@ easy) to 10 (maximal) given after the session; it is returned when set and
 never feeds records, volume, distribution, or participation. Out-of-range values
 return `422` on `perceived_effort`.
 
+Contract 1.24.0 adds optional `setting`, `"indoor"` or `"outdoor"`: where the
+session took place. It is accepted for any `source`, returned when set, and
+included in the data export (`null` when unset). It is a display fact and never
+feeds records, volume, distribution, or participation. Any other value returns
+`422` on `setting`.
+
 #### `POST /api/v1/sport-activities/{id}/link` (contract 1.3.0)
 
 ```json
@@ -1543,7 +1607,8 @@ An unlinked activity returns `409 SPORT_SESSION_CONFLICT` with
 `details.reason: "not_linked"`; a stale revision returns `409 REVISION_CONFLICT`.
 
 Response 201 is the authoritative activity. `source` is always present;
-`external_id`, measurements, and `scheduled_workout_id` appear only when set:
+`external_id`, measurements, `perceived_effort`, `setting`, and
+`scheduled_workout_id` appear only when set:
 
 ```json
 {
@@ -3153,6 +3218,7 @@ A read failure answers the standard JSON error with no attachment header.
     "id": "uuid", "date": "YYYY-MM-DD", "sport_id": "tennis", "sport_name": "Tennis",
     "duration_minutes": 60, "perceived_effort": 7 | null, "distance_meters": null,
     "energy_kcal": null, "avg_heart_rate_bpm": null,
+    "setting": "indoor" | "outdoor" | null,
     "source": "manual" | "apple_health", "notes": null
   }],
   "body_weights": [{ "date": "YYYY-MM-DD", "weight": 80.4, "unit": "lb" | "kg" }],

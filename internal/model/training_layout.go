@@ -150,7 +150,7 @@ func LayoutSessions(p *Program, from, to string) ([]ScheduledWorkout, error) {
 		weekday := isoWeekday(date)
 		for index := range units {
 			if slices.Contains([]int(units[index].Weekdays), weekday) {
-				result = append(result, sessionFromUnit(p.ID, &units[index], date.Format(time.DateOnly)))
+				result = append(result, sessionFromUnit(p.ID, &units[index], date))
 			}
 		}
 	}
@@ -162,7 +162,8 @@ func UnitSessions(programID uuid.UUID, unit *ProgramWorkout, from, to string) ([
 	return LayoutSessions(&Program{ID: programID, Workouts: []ProgramWorkout{*unit}}, from, to)
 }
 
-func sessionFromUnit(programID uuid.UUID, unit *ProgramWorkout, date string) ScheduledWorkout {
+func sessionFromUnit(programID uuid.UUID, unit *ProgramWorkout, day time.Time) ScheduledWorkout {
+	date := day.Format(time.DateOnly)
 	unitID, sequence, slot := unit.ID, unit.SequencePosition, date
 	session := ScheduledWorkout{
 		Kind: NormalizeUnitKind(unit.Kind), ProgramID: &programID, ProgramWorkoutID: &unitID,
@@ -170,9 +171,9 @@ func sessionFromUnit(programID uuid.UUID, unit *ProgramWorkout, date string) Sch
 		Status: WorkoutStatusPlanned, RequiredSets: []ScheduledSet{}, ExtraSets: []PerformedSet{},
 	}
 	if unit.IsSport() && unit.Sport != nil {
-		// A sport session snapshots its target and has no sets; a linked
-		// sport activity completes it.
-		session.Sport = &ScheduledSport{SportTarget: unit.Sport.Copy()}
+		// A sport session snapshots its target, with the planned duration of
+		// its slot week, and has no sets; a linked sport activity completes it.
+		session.Sport = &ScheduledSport{SportTarget: unit.TargetFor(day)}
 	} else {
 		session.RequiredSets = SnapshotScheduledSets(unit.Exercises)
 	}
@@ -190,7 +191,7 @@ type UnitDiff struct {
 	// Replaced units kept their identity but changed weekdays.
 	Replaced []int
 	// Resnapshot units kept identity and weekdays but changed what a session
-	// snapshots: name, kind, sport target, or exercises.
+	// snapshots: name, kind, sport target, week entries, or exercises.
 	Resnapshot []int
 }
 
@@ -236,7 +237,12 @@ func sameUnitContent(a, b *ProgramWorkout) bool {
 	}
 	if a.Sport != nil && (a.Sport.SportID != b.Sport.SportID || a.Sport.SportName != b.Sport.SportName ||
 		a.Sport.TargetDurationMinutes != b.Sport.TargetDurationMinutes ||
-		!equalPtr(a.Sport.TargetDistanceMeters, b.Sport.TargetDistanceMeters) || !equalPtr(a.Sport.Notes, b.Sport.Notes)) {
+		!equalPtr(a.Sport.TargetDistanceMeters, b.Sport.TargetDistanceMeters) || !equalPtr(a.Sport.Notes, b.Sport.Notes) ||
+		!equalPtr(a.Sport.Intensity, b.Sport.Intensity)) {
+		return false
+	}
+	// A changed week entry changes the duration its week's session snapshots.
+	if !slices.Equal(a.WeekTargets, b.WeekTargets) {
 		return false
 	}
 	if len(a.Exercises) != len(b.Exercises) {

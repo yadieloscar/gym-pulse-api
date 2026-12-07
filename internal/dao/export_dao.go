@@ -306,7 +306,7 @@ func readExportTemplates(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *
 
 func readExportSportActivities(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *model.DataExport) error {
 	rows, err := tx.Query(ctx, `
-		SELECT id, date::text, sport_id, sport_name, duration_minutes, perceived_effort,
+		SELECT id, date::text, sport_id, sport_name, duration_minutes, perceived_effort, setting,
 		       distance_meters, energy_kcal, avg_heart_rate_bpm, source, notes
 		FROM sport_activities
 		WHERE user_id=$1
@@ -316,7 +316,7 @@ func readExportSportActivities(ctx context.Context, tx pgx.Tx, userID uuid.UUID,
 	}
 	activities, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.ExportSportActivity, error) {
 		var a model.ExportSportActivity
-		err := row.Scan(&a.ID, &a.Date, &a.SportID, &a.SportName, &a.DurationMinutes, &a.PerceivedEffort,
+		err := row.Scan(&a.ID, &a.Date, &a.SportID, &a.SportName, &a.DurationMinutes, &a.PerceivedEffort, &a.Setting,
 			&a.DistanceMeters, &a.EnergyKcal, &a.AvgHeartRateBPM, &a.Source, &a.Notes)
 		return a, err
 	})

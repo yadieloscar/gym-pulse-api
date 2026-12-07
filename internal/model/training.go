@@ -226,11 +226,18 @@ type SportTarget struct {
 	TargetDurationMinutes int     `json:"target_duration_minutes"`
 	TargetDistanceMeters  *int    `json:"target_distance_meters,omitempty"`
 	Notes                 *string `json:"notes,omitempty"`
+	// Intensity says how the session is meant to feel. Its only value is
+	// IntensityEasy; it is left out when unset.
+	Intensity *string `json:"intensity,omitempty" enums:"easy"`
 }
 
 // Copy returns a value copy with its own pointer fields.
 func (t SportTarget) Copy() SportTarget {
 	out := t
+	if t.Intensity != nil {
+		intensity := *t.Intensity
+		out.Intensity = &intensity
+	}
 	if t.TargetDistanceMeters != nil {
 		distance := *t.TargetDistanceMeters
 		out.TargetDistanceMeters = &distance
@@ -286,6 +293,13 @@ type ProgramWorkout struct {
 	Weekdays         WeekdayList  `json:"weekdays"`
 	SequencePosition int          `json:"sequence_position"`
 	Sport            *SportTarget `json:"sport,omitempty"`
+	// WeekTargets is the planned duration of a sport unit for named weeks. A
+	// week without an entry uses the sport target's duration. Responses
+	// always carry the key. On a program update, a key that is absent keeps
+	// the stored entries of a unit named by id, so a client older than
+	// contract 1.24.0 does not erase them; [] clears them. An exercises unit
+	// never has any.
+	WeekTargets WeekTargetList `json:"week_targets"`
 	// WarmupRoutineID and CooldownRoutineID name the stretching routines the
 	// athlete chose for this workout; null means the app picks by body area.
 	// Responses always carry both keys. On a program update, a key that is

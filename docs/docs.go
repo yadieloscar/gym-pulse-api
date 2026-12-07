@@ -6973,6 +6973,9 @@ const docTemplate = `{
                 "perceived_effort": {
                     "type": "integer"
                 },
+                "setting": {
+                    "type": "string"
+                },
                 "source": {
                     "type": "string"
                 },
@@ -8552,6 +8555,13 @@ const docTemplate = `{
                     "description": "WarmupRoutineID and CooldownRoutineID name the stretching routines the\nathlete chose for this workout; null means the app picks by body area.\nResponses always carry both keys. On a program update, a key that is\nabsent keeps the stored choice of a unit named by id, so a client older\nthan contract 1.16.0 does not clear it; null or \"\" clears it. A sport\nunit never has one.",
                     "type": "string"
                 },
+                "week_targets": {
+                    "description": "WeekTargets is the planned duration of a sport unit for named weeks. A\nweek without an entry uses the sport target's duration. Responses\nalways carry the key. On a program update, a key that is absent keeps\nthe stored entries of a unit named by id, so a client older than\ncontract 1.24.0 does not erase them; [] clears them. An exercises unit\nnever has any.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.WeekTarget"
+                    }
+                },
                 "weekdays": {
                     "type": "array",
                     "items": {
@@ -9208,6 +9218,13 @@ const docTemplate = `{
         "model.ScheduledSport": {
             "type": "object",
             "properties": {
+                "intensity": {
+                    "description": "Intensity says how the session is meant to feel. Its only value is\nIntensityEasy; it is left out when unset.",
+                    "type": "string",
+                    "enum": [
+                        "easy"
+                    ]
+                },
                 "notes": {
                     "type": "string"
                 },
@@ -9385,6 +9402,13 @@ const docTemplate = `{
         "model.SportTarget": {
             "type": "object",
             "properties": {
+                "intensity": {
+                    "description": "Intensity says how the session is meant to feel. Its only value is\nIntensityEasy; it is left out when unset.",
+                    "type": "string",
+                    "enum": [
+                        "easy"
+                    ]
+                },
                 "notes": {
                     "type": "string"
                 },
@@ -10015,6 +10039,21 @@ const docTemplate = `{
                 },
                 "goal": {
                     "type": "integer"
+                }
+            }
+        },
+        "model.WeekTarget": {
+            "type": "object",
+            "properties": {
+                "recovery": {
+                    "description": "Recovery marks a week whose session is short on purpose. Nothing is\ncomputed from it.",
+                    "type": "boolean"
+                },
+                "target_duration_minutes": {
+                    "type": "integer"
+                },
+                "week_start": {
+                    "type": "string"
                 }
             }
         },

@@ -67,7 +67,7 @@ func NewScheduleDAO(pool *pgxpool.Pool) ScheduleDAO {
 // table as sw and append scheduledWorkoutJoin.
 const scheduledWorkoutColumns = `sw.id, sw.program_id, sw.program_workout_id, to_char(sw.date, 'YYYY-MM-DD'),
 		       sw.name, sw.sequence_position, sw.status, sw.finalized_at, sw.resolution, sw.resolved_at, sw.revision, sw.created_at, sw.updated_at,
-		       sw.kind, sw.sport_id, sw.sport_name, sw.target_duration_minutes, sw.target_distance_meters, sw.sport_notes,
+		       sw.kind, sw.sport_id, sw.sport_name, sw.target_duration_minutes, sw.target_distance_meters, sw.sport_notes, sw.sport_intensity,
 		       sa.id, to_char(sa.date, 'YYYY-MM-DD')`
 
 const scheduledWorkoutJoin = `LEFT JOIN sport_activities sa ON sa.scheduled_workout_id = sw.id`
@@ -82,7 +82,7 @@ func scanScheduledWorkout(row rowScanner, w *model.ScheduledWorkout) error {
 	if err := row.Scan(&w.ID, &w.ProgramID, &w.ProgramWorkoutID, &w.Date,
 		&w.Name, &w.SequencePosition, &w.Status, &w.FinalizedAt, &w.Resolution, &w.ResolvedAt, &w.Revision,
 		&w.CreatedAt, &w.UpdatedAt,
-		&w.Kind, &sport.ID, &sport.Name, &sport.DurationMinutes, &sport.DistanceMeters, &sport.Notes,
+		&w.Kind, &sport.ID, &sport.Name, &sport.DurationMinutes, &sport.DistanceMeters, &sport.Notes, &sport.Intensity,
 		&activityID, &performed); err != nil {
 		return err
 	}
@@ -388,11 +388,11 @@ func insertScheduledWorkouts(ctx context.Context, tx pgx.Tx, userID uuid.UUID, w
 		}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO scheduled_workouts (user_id, program_id, program_workout_id, date, name, sequence_position, status, finalized_at,
-				kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, sport_intensity)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 			RETURNING id, revision, created_at, updated_at`, userID, w.ProgramID, w.ProgramWorkoutID,
 			w.Date, w.Name, w.SequencePosition, w.Status, w.FinalizedAt,
-			w.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes).Scan(&w.ID, &w.Revision, &w.CreatedAt, &w.UpdatedAt)
+			w.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes, sport.Intensity).Scan(&w.ID, &w.Revision, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("inserting scheduled workout: %w", err)
 		}

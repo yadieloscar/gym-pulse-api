@@ -1086,6 +1086,8 @@ definitions:
         type: string
       perceived_effort:
         type: integer
+      setting:
+        type: string
       source:
         type: string
       sport_id:
@@ -2159,6 +2161,17 @@ definitions:
           than contract 1.16.0 does not clear it; null or "" clears it. A sport
           unit never has one.
         type: string
+      week_targets:
+        description: |-
+          WeekTargets is the planned duration of a sport unit for named weeks. A
+          week without an entry uses the sport target's duration. Responses
+          always carry the key. On a program update, a key that is absent keeps
+          the stored entries of a unit named by id, so a client older than
+          contract 1.24.0 does not erase them; [] clears them. An exercises unit
+          never has any.
+        items:
+          $ref: '#/definitions/model.WeekTarget'
+        type: array
       weekdays:
         items:
           type: integer
@@ -2591,6 +2604,13 @@ definitions:
     type: object
   model.ScheduledSport:
     properties:
+      intensity:
+        description: |-
+          Intensity says how the session is meant to feel. Its only value is
+          IntensityEasy; it is left out when unset.
+        enum:
+        - easy
+        type: string
       notes:
         type: string
       performed_date:
@@ -2712,6 +2732,13 @@ definitions:
     type: object
   model.SportTarget:
     properties:
+      intensity:
+        description: |-
+          Intensity says how the session is meant to feel. Its only value is
+          IntensityEasy; it is left out when unset.
+        enum:
+        - easy
+        type: string
       notes:
         type: string
       sport_id:
@@ -3145,6 +3172,18 @@ definitions:
         type: integer
       goal:
         type: integer
+    type: object
+  model.WeekTarget:
+    properties:
+      recovery:
+        description: |-
+          Recovery marks a week whose session is short on purpose. Nothing is
+          computed from it.
+        type: boolean
+      target_duration_minutes:
+        type: integer
+      week_start:
+        type: string
     type: object
   model.WeeklyPlanDay:
     properties:

@@ -122,7 +122,7 @@ func TestSportActivityDAOCreateLinksScheduledSportSessionInOrder(t *testing.T) {
 		"WHERE user_id=$1 AND source=$2 AND external_id=$3",
 		"lockSportSession(ctx, tx, userID, activity)",
 		"INSERT INTO sport_activities",
-		"scheduled_workout_id, perceived_effort)",
+		"scheduled_workout_id, perceived_effort, setting)",
 		"completeSportSession(ctx, tx, userID, session.ID)",
 		"INSERT INTO day_participation",
 		"insertIdempotency(ctx, tx",

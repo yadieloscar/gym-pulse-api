@@ -138,6 +138,7 @@ type ExportSportActivity struct {
 	SportName       string    `json:"sport_name"`
 	DurationMinutes int       `json:"duration_minutes"`
 	PerceivedEffort *int      `json:"perceived_effort"`
+	Setting         *string   `json:"setting"`
 	DistanceMeters  *int      `json:"distance_meters"`
 	EnergyKcal      *int      `json:"energy_kcal"`
 	AvgHeartRateBPM *int      `json:"avg_heart_rate_bpm"`
