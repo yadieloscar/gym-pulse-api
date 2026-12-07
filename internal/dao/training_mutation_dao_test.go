@@ -202,7 +202,9 @@ func TestProgramWorkoutsPersistUnitKindAndSportColumns(t *testing.T) {
 	}
 	source := string(body)
 	for _, marker := range []string{
-		"INSERT INTO program_workouts (program_id, name, preferred_weekday, sequence_position,\n\t\t\t\tkind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, weekdays,\n\t\t\t\twarmup_routine_id, cooldown_routine_id)",
+		"INSERT INTO program_workouts (program_id, name, preferred_weekday, sequence_position,\n\t\t\t\tkind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, weekdays,\n\t\t\t\twarmup_routine_id, cooldown_routine_id, sport_intensity, week_targets)",
+		"pw.target_distance_meters, pw.sport_notes, pw.sport_intensity, pw.week_targets,",
+		"&sport.Intensity, &weekTargets,",
 		"pw.warmup_routine_id, pw.cooldown_routine_id,",
 		"&workout.WarmupRoutineID.Value, &workout.CooldownRoutineID.Value,",
 		"SELECT pw.id, pw.name, pw.preferred_weekday, pw.weekdays, pw.sequence_position,",
@@ -224,10 +226,10 @@ func TestScheduledUnitsCarryKindThroughReadsWritesAndOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, marker := range []string{
-		"sw.kind, sw.sport_id, sw.sport_name, sw.target_duration_minutes, sw.target_distance_meters, sw.sport_notes,",
+		"sw.kind, sw.sport_id, sw.sport_name, sw.target_duration_minutes, sw.target_distance_meters, sw.sport_notes, sw.sport_intensity,",
 		"sa.id, to_char(sa.date, 'YYYY-MM-DD')",
 		"LEFT JOIN sport_activities sa ON sa.scheduled_workout_id = sw.id",
-		"kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes)",
+		"kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, sport_intensity)",
 		"AND status='missed' AND resolution IS NULL AND kind='exercises' ORDER BY sequence_position NULLS LAST, date LIMIT 1 FOR UPDATE",
 	} {
 		if !strings.Contains(string(schedule), marker) {
@@ -265,7 +267,7 @@ func TestScheduledUnitsCarryKindThroughReadsWritesAndOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, marker := range []string{
-		"kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes)",
+		"kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, sport_intensity)",
 		"ON CONFLICT (program_workout_id, slot_date) WHERE program_workout_id IS NOT NULL AND slot_date IS NOT NULL DO NOTHING",
 	} {
 		if !strings.Contains(string(fill), marker) {

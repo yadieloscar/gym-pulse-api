@@ -6,6 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// The settings a sport activity may record.
+const (
+	SettingIndoor  = "indoor"
+	SettingOutdoor = "outdoor"
+)
+
 // ActivitySource records where a sport activity came from.
 type ActivitySource string
 
@@ -32,6 +38,8 @@ type SportActivity struct {
 	AvgHeartRateBPM *int           `json:"avg_heart_rate_bpm,omitempty"`
 	// PerceivedEffort is the athlete's whole-session effort, 1 to 10, when given.
 	PerceivedEffort *int `json:"perceived_effort,omitempty"`
+	// Setting is where the athlete did it, indoor or outdoor, when given.
+	Setting *string `json:"setting,omitempty" enums:"indoor,outdoor"`
 	// ScheduledWorkoutID is the scheduled sport session this activity fulfilled.
 	ScheduledWorkoutID *uuid.UUID `json:"scheduled_workout_id,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
@@ -58,6 +66,8 @@ type CreateSportActivityRequest struct {
 	ScheduledWorkoutID *uuid.UUID `json:"scheduled_workout_id,omitempty"`
 	// PerceivedEffort is an optional whole-session effort from 1 to 10.
 	PerceivedEffort *int `json:"perceived_effort,omitempty"`
+	// Setting is optional: indoor or outdoor.
+	Setting *string `json:"setting,omitempty" enums:"indoor,outdoor"`
 }
 
 // LinkSportActivityRequest links an owned unlinked activity to an owned open

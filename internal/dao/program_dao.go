@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -211,7 +212,7 @@ func (r *programDAO) Get(ctx context.Context, userID, programID uuid.UUID) (*mod
 const programWorkoutsQuery = `
 		SELECT pw.id, pw.name, pw.preferred_weekday, pw.weekdays, pw.sequence_position,
 		       pw.kind, pw.sport_id, pw.sport_name, pw.target_duration_minutes,
-		       pw.target_distance_meters, pw.sport_notes,
+		       pw.target_distance_meters, pw.sport_notes, pw.sport_intensity, pw.week_targets,
 		       pw.warmup_routine_id, pw.cooldown_routine_id,
 		       pe.id, pe.catalog_id, pe.source_starter_exercise_id, pe.name,
 		       pe.category, pe.modality, pe.exercise_order, pe.target_sets,
@@ -261,10 +262,12 @@ func scanProgramWorkouts(rows pgx.Rows, starter bool) ([]model.ProgramWorkout, e
 				name, category, modality *string
 				order, targetSets        *int
 				weekdays                 []int32
+				weekTargets              []byte
 			)
 			err := rows.Scan(
 				&workout.ID, &workout.Name, &workout.PreferredWeekday, &weekdays, &workout.SequencePosition,
 				&workout.Kind, &sport.ID, &sport.Name, &sport.DurationMinutes, &sport.DistanceMeters, &sport.Notes,
+				&sport.Intensity, &weekTargets,
 				&workout.WarmupRoutineID.Value, &workout.CooldownRoutineID.Value,
 				&exerciseID, &exercise.CatalogID, &exercise.SourceStarterExerciseID,
 				&name, &category, &modality, &order,
@@ -281,6 +284,9 @@ func scanProgramWorkouts(rows pgx.Rows, starter bool) ([]model.ProgramWorkout, e
 			workout.Kind = model.NormalizeUnitKind(workout.Kind)
 			workout.Sport = sport.target()
 			workout.Weekdays = weekdayList(weekdays)
+			if workout.WeekTargets, err = weekTargetList(weekTargets); err != nil {
+				return nil, err
+			}
 		}
 		idx, ok := byID[workout.ID]
 		if !ok {
@@ -321,6 +327,7 @@ type scannedSport struct {
 	DurationMinutes *int
 	DistanceMeters  *int
 	Notes           *string
+	Intensity       *string
 }
 
 // target returns the sport snapshot, or nil for an exercises unit.
@@ -328,7 +335,33 @@ func (s scannedSport) target() *model.SportTarget {
 	if s.ID == nil || s.Name == nil || s.DurationMinutes == nil {
 		return nil
 	}
-	return &model.SportTarget{SportID: *s.ID, SportName: *s.Name, TargetDurationMinutes: *s.DurationMinutes, TargetDistanceMeters: s.DistanceMeters, Notes: s.Notes}
+	return &model.SportTarget{SportID: *s.ID, SportName: *s.Name, TargetDurationMinutes: *s.DurationMinutes, TargetDistanceMeters: s.DistanceMeters, Notes: s.Notes, Intensity: s.Intensity}
+}
+
+// weekTargetList decodes the week_targets column. A NULL column is a unit
+// without entries, which reads as an empty list.
+func weekTargetList(column []byte) (model.WeekTargetList, error) {
+	list := model.WeekTargetList{}
+	if len(column) == 0 {
+		return list, nil
+	}
+	if err := json.Unmarshal(column, &list); err != nil {
+		return nil, fmt.Errorf("decoding week targets: %w", err)
+	}
+	return list, nil
+}
+
+// weekTargetColumn encodes a unit's week entries for the week_targets column.
+// A unit without entries stores NULL.
+func weekTargetColumn(list model.WeekTargetList) ([]byte, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal([]model.WeekTarget(list))
+	if err != nil {
+		return nil, fmt.Errorf("encoding week targets: %w", err)
+	}
+	return encoded, nil
 }
 
 // sportColumns flattens a sport target into its nullable column values.
@@ -337,7 +370,7 @@ func sportColumns(target *model.SportTarget) scannedSport {
 		return scannedSport{}
 	}
 	id, name, duration := target.SportID, target.SportName, target.TargetDurationMinutes
-	return scannedSport{ID: &id, Name: &name, DurationMinutes: &duration, DistanceMeters: target.TargetDistanceMeters, Notes: target.Notes}
+	return scannedSport{ID: &id, Name: &name, DurationMinutes: &duration, DistanceMeters: target.TargetDistanceMeters, Notes: target.Notes, Intensity: target.Intensity}
 }
 
 func (r *programDAO) Create(ctx context.Context, userID uuid.UUID, p *model.Program) error {
@@ -512,15 +545,24 @@ func insertProgramWorkouts(ctx context.Context, tx pgx.Tx, programID uuid.UUID, 
 		w := &workouts[i]
 		w.Kind = model.NormalizeUnitKind(w.Kind)
 		sport := sportColumns(w.Sport)
+		weekTargets, err := weekTargetColumn(w.WeekTargets)
+		if err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO program_workouts (program_id, name, preferred_weekday, sequence_position,
 				kind, sport_id, sport_name, target_duration_minutes, target_distance_meters, sport_notes, weekdays,
-				warmup_routine_id, cooldown_routine_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+				warmup_routine_id, cooldown_routine_id, sport_intensity, week_targets)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
 			programID, w.Name, w.PreferredWeekday, w.SequencePosition,
 			w.Kind, sport.ID, sport.Name, sport.DurationMinutes, sport.DistanceMeters, sport.Notes,
-			weekdayColumn(w.Weekdays), w.WarmupRoutineID.Value, w.CooldownRoutineID.Value).Scan(&w.ID); err != nil {
+			weekdayColumn(w.Weekdays), w.WarmupRoutineID.Value, w.CooldownRoutineID.Value,
+			sport.Intensity, weekTargets).Scan(&w.ID); err != nil {
 			return fmt.Errorf("inserting program workout: %w", err)
+		}
+		if w.WeekTargets == nil {
+			// The response always carries the key.
+			w.WeekTargets = model.WeekTargetList{}
 		}
 		if err := insertProgramExercises(ctx, tx, w); err != nil {
 			return err

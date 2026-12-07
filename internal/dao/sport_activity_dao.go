@@ -17,7 +17,7 @@ const sportActivityLockNamespace = "sport-activity:"
 
 const sportActivityColumns = `id, to_char(date, 'YYYY-MM-DD'), sport_id, sport_name,
 		       duration_minutes, notes, source, external_id, distance_meters,
-		       energy_kcal, avg_heart_rate_bpm, perceived_effort, scheduled_workout_id, created_at, updated_at`
+		       energy_kcal, avg_heart_rate_bpm, perceived_effort, setting, scheduled_workout_id, created_at, updated_at`
 
 type SportActivityDAO interface {
 	List(ctx context.Context, userID uuid.UUID, from, to string) ([]model.SportActivity, error)
@@ -132,12 +132,12 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 		INSERT INTO sport_activities (
 			id, user_id, date, sport_id, sport_name, duration_minutes, notes,
 			source, external_id, distance_meters, energy_kcal, avg_heart_rate_bpm,
-			scheduled_workout_id, perceived_effort)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			scheduled_workout_id, perceived_effort, setting)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 		RETURNING created_at, updated_at`, activity.ID, userID, activity.Date,
 		activity.SportID, activity.SportName, activity.DurationMinutes, activity.Notes,
 		activity.Source, activity.ExternalID, activity.DistanceMeters, activity.EnergyKcal, activity.AvgHeartRateBPM,
-		activity.ScheduledWorkoutID, activity.PerceivedEffort,
+		activity.ScheduledWorkoutID, activity.PerceivedEffort, activity.Setting,
 	).Scan(&activity.CreatedAt, &activity.UpdatedAt)
 	if err != nil {
 		return nil, model.SportActivityCreated, fmt.Errorf("inserting sport activity: %w", err)
@@ -185,7 +185,7 @@ func scanSportActivity(row rowScanner, activity *model.SportActivity) error {
 	return row.Scan(&activity.ID, &activity.Date, &activity.SportID, &activity.SportName,
 		&activity.DurationMinutes, &activity.Notes, &activity.Source, &activity.ExternalID,
 		&activity.DistanceMeters, &activity.EnergyKcal, &activity.AvgHeartRateBPM,
-		&activity.PerceivedEffort, &activity.ScheduledWorkoutID, &activity.CreatedAt, &activity.UpdatedAt)
+		&activity.PerceivedEffort, &activity.Setting, &activity.ScheduledWorkoutID, &activity.CreatedAt, &activity.UpdatedAt)
 }
 
 // completeSportSession marks a linked session completed and clears any skip.

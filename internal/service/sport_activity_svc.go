@@ -94,6 +94,7 @@ func (s *sportActivityService) Create(ctx context.Context, userID uuid.UUID, req
 		// and a completed session a SPORT_SESSION_CONFLICT.
 		ScheduledWorkoutID: req.ScheduledWorkoutID,
 		PerceivedEffort:    req.PerceivedEffort,
+		Setting:            req.Setting,
 	}
 	return s.activities.Create(ctx, userID, activity, profile.Timezone, req.OperationKey, hash)
 }
@@ -191,6 +192,9 @@ func validateSportRequest(req model.CreateSportActivityRequest, localNow time.Ti
 	}
 	if req.PerceivedEffort != nil && (*req.PerceivedEffort < 1 || *req.PerceivedEffort > 10) {
 		return &model.ValidationError{Message: "perceived_effort must be between 1 and 10", Field: "perceived_effort"}
+	}
+	if req.Setting != nil && *req.Setting != model.SettingIndoor && *req.Setting != model.SettingOutdoor {
+		return &model.ValidationError{Message: "setting must be indoor or outdoor", Field: "setting"}
 	}
 	return validateSportOrigin(req)
 }

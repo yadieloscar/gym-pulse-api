@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **47 tables and 497 supported columns**. For the Supabase-managed
+The current inventory contains **47 tables and 501 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -694,6 +694,8 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `weekdays` | `smallint[]` | nullable | ISO weekdays the unit sits on; null while the unit is unplaced | Health |
 | `warmup_routine_id` | `text` | nullable | Stretching routine the athlete chose to open the workout; `NULL` lets the app pick by body area | Health |
 | `cooldown_routine_id` | `text` | nullable | Stretching routine the athlete chose to close the workout; `NULL` lets the app pick by body area | Health |
+| `week_targets` | `jsonb` | nullable | Planned minutes of a sport unit for named weeks: a list of `{ week_start, target_duration_minutes, recovery }`, oldest week first; `NULL` when the unit has none | Health |
+| `sport_intensity` | `text` | nullable | How a sport unit is meant to feel; only `easy` | Health |
 
 **Current constraints and indexes**
 
@@ -705,6 +707,8 @@ active it also updates that program's planned unstarted sessions in the same tra
 - A sport unit has no `program_exercises` rows; an exercises unit has at least one (application-enforced).
 - `program_workouts_weekdays_check`: `weekdays` is null or holds 1–7 values from 1–7. Uniqueness and ascending order of the values, and "all units placed or none", are application-enforced.
 - Checks `program_workouts_warmup_routine_id_check` and `program_workouts_cooldown_routine_id_check`: `NULL`, or a 1–64 character lowercase slug, the rule `workout_templates` follows. The slug names a routine the app bundles or one in the athlete's `stretch_libraries` document, so it is not a foreign key. "No routine on a sport unit" is application-enforced. The choice is not copied to `scheduled_workouts` (050).
+- `program_workouts_week_targets_check`: `week_targets` is null, or a JSON array of at most 16,384 bytes on a `sport` unit. Each entry's shape, the Monday rule, one entry per week, and the 104-entry limit are application-enforced. A week without an entry uses `target_duration_minutes` (057).
+- `program_workouts_sport_intensity_check`: `sport_intensity` is null, or `easy` on a `sport` unit (057).
 
 **Migration source**: `012_create_training_domain`, `027_add_planned_sport_sessions`,
 `045_program_weekdays_and_rolling_schedule`, `050_stretch_libraries_and_program_unit_routines`.
@@ -771,6 +775,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `target_distance_meters` | `integer` | nullable | Planned distance snapshot | Health |
 | `sport_notes` | `text` | nullable | Planned note snapshot | Health |
 | `slot_date` | `date` | nullable | Layout date the program fill generated this session for; never updated, including by a move; null on recover copies, off-plan sessions, and rows older than migration 045 | Operational |
+| `sport_intensity` | `text` | nullable | Intensity snapshot of a sport session; only `easy` | Health |
 
 **Current constraints and indexes**
 
@@ -783,6 +788,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 - Partial unique `uq_scheduled_workouts_unit_slot(program_workout_id, slot_date) WHERE program_workout_id IS NOT NULL AND slot_date IS NOT NULL`: one session per program unit per layout date, so the fill is idempotent and a moved session's slot is never refilled.
 - Partial index `idx_scheduled_workouts_program_planned(program_id, date) WHERE status = 'planned'` for program start, edit, and removal.
 - Resolution: `skipped|recovered`; `scheduled_workouts_resolution_check` limits values and `scheduled_workouts_resolution_pair` requires `resolution` and `resolved_at` to be both null or both set.
+- `scheduled_workouts_sport_intensity_check`: `sport_intensity` is null, or `easy` on a `sport` session. `target_duration_minutes` is the unit's entry for the Monday-to-Sunday week of `slot_date`, or the unit's base target when that week has none (057).
 - Migration `020` backfilled `recovered` from `idempotency_records` rows with scope `schedule/recover`, marking the missed source each recovery copied.
 - **Gap**: no DB check ties finalized states to `finalized_at`.
 - **Gap**: no DB check limits `resolution` to `missed` rows; corrections clear it in application code.
@@ -955,6 +961,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `updated_at` | `timestamptz` | not null; `now()` | Latest aggregate mutation instant | Health |
 | `scheduled_workout_id` | `uuid` | nullable | Scheduled sport session this activity fulfilled | Health |
 | `perceived_effort` | `smallint` | nullable | Athlete's whole-session effort, 1–10, given after the fact | Health |
+| `setting` | `text` | nullable | Where the athlete did it: `indoor` or `outdoor` | Health |
 
 **Current constraints and indexes**
 
@@ -963,6 +970,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 - Checks: sport ID 1–64 characters and lowercase hyphenated slug; sport name 1–80; duration 1–1440 minutes; non-null notes 1–2000.
 - Checks: `source IN ('manual', 'apple_health')`; non-null `external_id` 1–128; `distance_meters` 1–1,000,000; `energy_kcal` 1–20,000; `avg_heart_rate_bpm` 30–250; `sport_activities_source_identity_check` requires `external_id` exactly when `source <> 'manual'`.
 - Index `idx_sport_activities_user_date(user_id, date DESC, created_at DESC, id DESC)` supports deterministic bounded date-history reads.
+- `sport_activities_setting_check`: `setting` is null, `indoor`, or `outdoor` (057). It is a display fact and feeds nothing.
 - Partial unique `ux_sport_activities_user_source_external(user_id, source, external_id) WHERE external_id IS NOT NULL` makes a re-imported health workout map to one activity per athlete.
 - FK `scheduled_workout_id → scheduled_workouts(id) ON DELETE SET NULL`; partial unique `ux_sport_activities_scheduled_workout(scheduled_workout_id) WHERE scheduled_workout_id IS NOT NULL` allows one activity per scheduled sport session.
 - Creation atomically writes participation and an idempotency response; the sport row has no operation-key or revision column. An import whose `(user_id, source, external_id)` already exists returns the existing row and writes nothing. When the request names an owned open sport session, or an import matches the earliest open session for the same sport and date, the same transaction links the activity and marks the session `completed`.
@@ -2472,6 +2480,7 @@ Report one of:
 | 051 | `weeks_off` (one row per athlete and Monday-started week taken off, Monday check), `secure_table` provisioning. Additive; no row rewritten |
 | 052 | `exercise_notes` (one short private note per athlete and exercise key, length checks), `secure_table` provisioning. Additive; no row rewritten |
 | 055 | `user_settings.custom_colors` (nullable JSONB, the athlete's own colour set) with an object-and-size check. Additive; no row rewritten, palette unchanged |
+| 057 | `program_workouts.week_targets` (nullable JSONB, a sport unit's planned minutes for named weeks) and `sport_intensity`; `scheduled_workouts.sport_intensity` (snapshot); `sport_activities.setting` (`indoor` or `outdoor`), each with its check. Additive; no row rewritten |
 
 ## 19. Decision summary
 
