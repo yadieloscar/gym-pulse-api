@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +19,21 @@ const sportActivityLockNamespace = "sport-activity:"
 const sportActivityColumns = `id, to_char(date, 'YYYY-MM-DD'), sport_id, sport_name,
 		       duration_minutes, notes, source, external_id, distance_meters,
 		       energy_kcal, avg_heart_rate_bpm, perceived_effort, setting, scheduled_workout_id, created_at, updated_at`
+
+// saunaActivitySQL matches a sauna the athlete timed: the app saves it as an
+// unlinked "Other" activity named "Sauna". A sauna is a note on the day, so it
+// earns no training day, weekly count, or participation. A sauna recorded
+// against a planned sport session still completes that session and counts.
+// The columns are unqualified; every query that uses it reads sport_activities
+// under one name.
+const saunaActivitySQL = `(sport_id='other' AND lower(btrim(sport_name))='sauna' AND scheduled_workout_id IS NULL)`
+
+// isSaunaActivity is saunaActivitySQL for an activity about to be written.
+func isSaunaActivity(activity *model.SportActivity) bool {
+	return activity.SportID == "other" &&
+		strings.EqualFold(strings.TrimSpace(activity.SportName), "sauna") &&
+		activity.ScheduledWorkoutID == nil
+}
 
 type SportActivityDAO interface {
 	List(ctx context.Context, userID uuid.UUID, from, to string) ([]model.SportActivity, error)
@@ -152,16 +168,19 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 		}
 	}
 
-	now := time.Now().UTC()
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO day_participation (
-			user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
-		VALUES ($1,$2,false,true,$3,$4,$2)
-		ON CONFLICT (user_id, date) DO UPDATE SET
-			participated=true,
-			scheduled_opportunity=day_participation.scheduled_opportunity OR EXCLUDED.scheduled_opportunity,
-			revision=day_participation.revision+1`, userID, activity.Date, now, timezone); err != nil {
-		return nil, model.SportActivityCreated, fmt.Errorf("preserving sport participation: %w", err)
+	// A sauna is a note on the day: it credits no participation.
+	if !isSaunaActivity(activity) {
+		now := time.Now().UTC()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO day_participation (
+				user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
+			VALUES ($1,$2,false,true,$3,$4,$2)
+			ON CONFLICT (user_id, date) DO UPDATE SET
+				participated=true,
+				scheduled_opportunity=day_participation.scheduled_opportunity OR EXCLUDED.scheduled_opportunity,
+				revision=day_participation.revision+1`, userID, activity.Date, now, timezone); err != nil {
+			return nil, model.SportActivityCreated, fmt.Errorf("preserving sport participation: %w", err)
+		}
 	}
 
 	record := model.IdempotencyRecord{

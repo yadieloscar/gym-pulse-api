@@ -65,3 +65,10 @@ description: "Implementation tasks for sport activity tracking API"
 
 T001–T005 establish the contract/model. US1 supplies the atomic creation path required by US2 and the
 resources read by US3. Verification follows all stories. The API deploys before the app.
+
+## Amendment A1: a sauna earns no training day (2026-12-10)
+
+- [x] T030 Leave saunas out of `GetWeeklyCount`, `PerformedDates`, and `recomputeParticipation`, and skip the participation write in `Create` (`internal/dao`)
+- [x] T031 Migration 058 removes earlier sauna-only credit, with a postcondition check
+- [x] T032 Unit and integration tests for the rule and the backfill
+- [x] T033 `docs/CONTRACTS.md`, `docs/DATABASE_DESIGN.md`, and the spec amendment
