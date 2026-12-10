@@ -131,3 +131,29 @@ An athlete reviews sport activities alongside training history and can distingui
 - The initial sport selection includes common choices and "Other"; the stored display snapshot keeps old records readable as the selection evolves.
 - The athlete's saved training-profile timezone governs date validation and participation.
 - Existing authentication, account ownership, and participation concepts are reused.
+
+
+## Amendment A1: a sauna earns no training day (2026-12-10)
+
+**Sibling Spec**: app [064-sauna-timer](../../../gym-pulse-app/specs/064-sauna-timer/spec.md), decision D9.
+
+The app saves a sauna the athlete timed as a sport activity under "Other" named "Sauna". FR-005
+made that date count toward weekly participation, so a sauna on a day with no training showed as a
+training day. The product rule is that a sauna is a note on the day and never counts as a workout.
+
+- **A1-FR-001**: An activity with sport identifier `other`, a display name of "Sauna" (case and
+  surrounding spaces ignored), and no link to a planned sport session MUST NOT count its date
+  toward weekly participation, weekly goal progress, the week streak, or day participation. This
+  narrows FR-005; every other activity counts as before.
+- **A1-FR-002**: Such an activity MUST still be stored, listed, exported, and deleted with the
+  account like any other activity (FR-008, FR-014). Request and response shapes do not change.
+- **A1-FR-003**: A sauna on a scheduled day the athlete missed MUST leave that day missed.
+- **A1-FR-004**: A sauna recorded against a planned sport session MUST still complete that session
+  and count, because the athlete planned it as training.
+- **A1-FR-005**: Days credited by the earlier rule MUST lose that credit only when a sauna is on
+  the day and nothing else is: no other sport activity, no workout session that was not discarded,
+  no completed or incomplete scheduled workout, and no legacy day log other than rest.
+
+The server recognises a sauna by name because the app has no separate identifier for it and saunas
+are already stored this way. An athlete who names another "Other" activity "Sauna" gets the same
+rule, which is the intended reading.

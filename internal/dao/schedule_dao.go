@@ -741,7 +741,8 @@ func recomputeParticipation(ctx context.Context, tx pgx.Tx, userID uuid.UUID, da
 		    SELECT 1 FROM workout_sessions ws
 		    WHERE ws.user_id=$1 AND ws.date=$2 AND ws.status='completed')
 		    OR EXISTS (
-		    SELECT 1 FROM sport_activities sa WHERE sa.user_id=$1 AND sa.date=$2),
+		    SELECT 1 FROM sport_activities WHERE user_id=$1 AND date=$2
+		      AND NOT `+saunaActivitySQL+`),
 		  revision = dp.revision + 1
 		WHERE dp.user_id=$1 AND dp.date=$2`, userID, date); err != nil {
 		return fmt.Errorf("recomputing participation: %w", err)

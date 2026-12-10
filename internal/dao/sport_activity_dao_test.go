@@ -4,6 +4,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/gym-pulse/gym-pulse-api/internal/model"
 )
 
 func TestSportActivityDAOCreateKeepsAtomicWriteOrder(t *testing.T) {
@@ -265,5 +269,49 @@ func TestSportActivityDAOLinkAndUnlinkKeepTransactionalOrder(t *testing.T) {
 		if !strings.Contains(unlink, marker) {
 			t.Errorf("unlink missing %q", marker)
 		}
+	}
+}
+
+func TestSaunaIsLeftOutOfEveryTrainingDayRule(t *testing.T) {
+	for file, want := range map[string]int{"stats_dao.go": 2, "schedule_dao.go": 1} {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(body), "NOT `+saunaActivitySQL"); got != want {
+			t.Errorf("%s leaves saunas out of %d sport activity reads, want %d", file, got, want)
+		}
+	}
+	body, err := os.ReadFile("sport_activity_dao.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(body)
+	guard := strings.Index(source, "if !isSaunaActivity(activity) {")
+	participation := strings.Index(source, "INSERT INTO day_participation")
+	if guard < 0 || guard > participation {
+		t.Fatal("create must skip participation for a sauna")
+	}
+}
+
+func TestIsSaunaActivity(t *testing.T) {
+	linked := uuid.New()
+	tests := []struct {
+		name     string
+		activity model.SportActivity
+		want     bool
+	}{
+		{name: "timed sauna", activity: model.SportActivity{SportID: "other", SportName: "Sauna"}, want: true},
+		{name: "case and spaces", activity: model.SportActivity{SportID: "other", SportName: " sauna "}, want: true},
+		{name: "other activity", activity: model.SportActivity{SportID: "other", SportName: "Rowing"}},
+		{name: "another sport", activity: model.SportActivity{SportID: "cycling", SportName: "Sauna"}},
+		{name: "planned session", activity: model.SportActivity{SportID: "other", SportName: "Sauna", ScheduledWorkoutID: &linked}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isSaunaActivity(&test.activity); got != test.want {
+				t.Errorf("isSaunaActivity(%+v) = %v, want %v", test.activity, got, test.want)
+			}
+		})
 	}
 }

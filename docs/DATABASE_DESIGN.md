@@ -2481,6 +2481,7 @@ Report one of:
 | 052 | `exercise_notes` (one short private note per athlete and exercise key, length checks), `secure_table` provisioning. Additive; no row rewritten |
 | 055 | `user_settings.custom_colors` (nullable JSONB, the athlete's own colour set) with an object-and-size check. Additive; no row rewritten, palette unchanged |
 | 057 | `program_workouts.week_targets` (nullable JSONB, a sport unit's planned minutes for named weeks) and `sport_intensity`; `scheduled_workouts.sport_intensity` (snapshot); `sport_activities.setting` (`indoor` or `outdoor`), each with its check. Additive; no row rewritten |
+| 058 | Data only, no schema change. Removes the `day_participation` credit a sauna (an unlinked `other` activity named "Sauna") gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
 
 ## 19. Decision summary
 

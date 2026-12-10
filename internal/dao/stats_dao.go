@@ -31,7 +31,7 @@ func NewStatsDAO(pool *pgxpool.Pool) StatsDAO {
 func (r *statsDAO) GetWeeklyCount(ctx context.Context, userID uuid.UUID, weekStart, weekEnd time.Time) (int, error) {
 	var count int
 	// Rest days are logged intent, not workouts — they must not tick the
-	// weekly goal (and therefore the week streak).
+	// weekly goal (and therefore the week streak). Neither does a sauna.
 	err := r.pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM (
 		  SELECT date FROM day_logs WHERE user_id=$1 AND date BETWEEN $2 AND $3 AND type_id <> 'rest'
@@ -40,6 +40,7 @@ func (r *statsDAO) GetWeeklyCount(ctx context.Context, userID uuid.UUID, weekSta
 		    AND (status='completed' OR EXISTS (SELECT 1 FROM set_logs sl WHERE sl.workout_session_id=ws.id AND sl.completed=true))
 		  UNION
 		  SELECT date FROM sport_activities WHERE user_id=$1 AND date BETWEEN $2 AND $3
+		    AND NOT `+saunaActivitySQL+`
 		) performed_days`,
 		userID, weekStart, weekEnd,
 	).Scan(&count)
@@ -59,7 +60,8 @@ func (r *statsDAO) PerformedDates(ctx context.Context, userID uuid.UUID, from, t
 		SELECT date FROM workout_sessions ws WHERE user_id=$1 AND date BETWEEN $2 AND $3 AND status <> 'discarded'
 		  AND (status='completed' OR EXISTS (SELECT 1 FROM set_logs sl WHERE sl.workout_session_id=ws.id AND sl.completed=true))
 		UNION
-		SELECT date FROM sport_activities WHERE user_id=$1 AND date BETWEEN $2 AND $3`,
+		SELECT date FROM sport_activities WHERE user_id=$1 AND date BETWEEN $2 AND $3
+		  AND NOT `+saunaActivitySQL,
 		userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("querying performed dates: %w", err)
