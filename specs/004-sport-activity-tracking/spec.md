@@ -157,3 +157,33 @@ training day. The product rule is that a sauna is a note on the day and never co
 The server recognises a sauna by name because the app has no separate identifier for it and saunas
 are already stored this way. An athlete who names another "Other" activity "Sauna" gets the same
 rule, which is the intended reading.
+
+
+## Amendment A2: an Apple Health import earns no training day unless tied to a planned session (2026-12-10)
+
+The owner asked that progress count only workouts recorded in GymPulse, "not random walks that get
+put in from health", unless the activity is a sport tied to a planned workout ("I recorded a
+cycling or volleyball and I want to tie the session in the apple watch to my workout"). FR-005 made
+every imported activity count its date, so a walk the watch recorded by itself became a training
+day and fed the weekly goal and the week streak.
+
+- **A2-FR-001**: An activity imported from Apple Health with no link to a planned sport session
+  MUST NOT count its date toward weekly participation, weekly goal progress, the week streak, or
+  day participation. This narrows FR-005; an activity typed in GymPulse counts as before.
+- **A2-FR-002**: Such an activity MUST still be stored, listed, exported, and deleted with the
+  account like any other activity. Request and response shapes do not change.
+- **A2-FR-003**: An import that completes a planned sport session MUST count: when it matches an
+  open planned session of its sport on its date, when it is recorded against one, and when the
+  athlete ties it to one afterwards. Tying MUST credit the activity's date.
+- **A2-FR-004**: Untying an import MUST remove the credit its date held, unless something else on
+  that date earns one.
+- **A2-FR-005**: An unlinked import on a scheduled day the athlete missed MUST leave that day
+  missed.
+- **A2-FR-006**: Days credited by the earlier rule MUST lose that credit only when every sport
+  activity on the day is an unlinked import or a sauna and nothing else is on it: no workout
+  session that was not discarded, no completed or incomplete scheduled workout, and no legacy day
+  log other than rest.
+
+A gym workout the watch recorded and Apple Health imported is covered by the same rule: it counts
+when the workout was also logged in GymPulse, through that log.
+
