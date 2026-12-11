@@ -1351,6 +1351,17 @@ does not rewrite a missed scheduled outcome. Stats, record, history, and volume
 queries union legacy day logs with UUID workout sessions; an off-plan session is
 counted as its own performed workout while weekly participation remains date-based.
 
+A workout logged in GymPulse counts its date whether or not it was finished
+(spec 006 Amendment A1). When the range is read, a date is `participated:true`
+if its stored outcome says so, or if it holds a legacy day log other than rest,
+or a workout session that was not discarded and is completed or has a set
+marked done. Such a date is returned even when nothing stored an outcome for
+it: `scheduled_opportunity` is false, `id` is stable for the user and date,
+`revision` is 1, and `timezone` is the profile's. A stored
+`scheduled_opportunity` is never changed by this. Removing the log or the last
+done set removes the credit on the next read. The program recap's weeks on
+target count the same dates. The response shape is unchanged.
+
 ### Weeks off (contract 1.17.0)
 
 A week off is one Monday-to-Sunday week the athlete chose not to train. It is

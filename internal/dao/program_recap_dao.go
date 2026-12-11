@@ -84,10 +84,19 @@ func (r *programRecapDAO) Read(ctx context.Context, userID, programID uuid.UUID)
 		ORDER BY date, created_at`, userID, programID)
 	batch.Queue(`
 		WITH span AS (`+programRecapSpan+`)
-		SELECT to_char(dp.local_date, 'YYYY-MM-DD')
-		FROM day_participation dp, span
-		WHERE dp.user_id=$1 AND dp.participated AND dp.local_date BETWEEN span.first AND span.last
-		ORDER BY dp.local_date`, userID, programID)
+		SELECT to_char(trained.date, 'YYYY-MM-DD') FROM (
+		  SELECT dp.local_date AS date FROM day_participation dp, span
+		  WHERE dp.user_id=$1 AND dp.participated AND dp.local_date BETWEEN span.first AND span.last
+		  UNION
+		  SELECT dl.date FROM day_logs dl, span
+		  WHERE dl.user_id=$1 AND dl.type_id <> 'rest' AND dl.date BETWEEN span.first AND span.last
+		  UNION
+		  SELECT ws.date FROM workout_sessions ws, span
+		  WHERE ws.user_id=$1 AND ws.status <> 'discarded' AND ws.date BETWEEN span.first AND span.last
+		    AND (ws.status='completed' OR EXISTS (
+		      SELECT 1 FROM set_logs sl WHERE sl.workout_session_id=ws.id AND sl.completed=true))
+		) trained
+		ORDER BY trained.date`, userID, programID)
 	batch.Queue(`
 		WITH span AS (`+programRecapSpan+`)
 		SELECT to_char(wo.week_start, 'YYYY-MM-DD')

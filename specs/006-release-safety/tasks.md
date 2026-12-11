@@ -154,3 +154,11 @@
 The focused PostgreSQL acceptance suite and integration-tag lint passed locally
 on 2026-10-05. The earlier T033 record describes the original implementation;
 full gates and the new mandatory CI step must also pass on the final PR head.
+
+## Amendment A1: a workout logged in GymPulse counts its day, finished or not (2026-12-10)
+
+- [x] T039 `selectParticipation` unions logged training dates (`loggedTrainingDatesSQL`) with stored outcomes
+- [x] T040 Program recap trained dates count the same dates
+- [x] T041 Integration test for day logs, unfinished, empty, discarded, and completed sessions, and a missed scheduled day
+- [x] T042 `docs/CONTRACTS.md` and the spec amendment
+

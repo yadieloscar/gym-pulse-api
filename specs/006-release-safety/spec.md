@@ -125,3 +125,31 @@ An authenticated athlete can request normal calendar ranges while accidentally o
 - An athlete can adopt legacy data once. Later legacy edits remain available through legacy screens but do not mutate the adopted goal-based program.
 - Existing tables and constraints are sufficient; any schema extension will be forward-only and compatible with existing rows.
 - The sibling app continues to use deterministic, manually chosen training behavior; no model-generated plan changes are introduced.
+
+
+## Amendment A1: a workout logged in GymPulse counts its day, finished or not (2026-12-10)
+
+After Apple Health imports stopped earning a training day (spec 004 Amendment A2) the owner's week
+read "0 of 3" and they reported "we are not counting a lot of unfinished workouts". Participation
+was written only by finishing a planned workout, completing a workout session, or logging a sport.
+A workout started off the plan and saved as a day log, and any workout with sets done but never
+finished, earned nothing. The owner chose: a day counts when a GymPulse workout on it has at least
+one set done, finished or not.
+
+- **A1-FR-001**: A date MUST read as participated when a workout session on it was not discarded
+  and is completed or has at least one set marked done.
+- **A1-FR-002**: A date MUST read as participated when it holds a legacy day log other than rest.
+  A day log reaches the server only when its workout is saved, so it counts without a set check,
+  as weekly stats already count it.
+- **A1-FR-003**: The rule MUST apply when participation is read, so past days count at once and no
+  stored outcome is rewritten. Removing the log, discarding the session, or clearing its last done
+  set MUST remove the credit on the next read.
+- **A1-FR-004**: A stored scheduled opportunity MUST NOT change. A missed scheduled day with a
+  logged workout reads as participated and keeps its opportunity.
+- **A1-FR-005**: A rest log, a session with no set done, and a discarded session MUST NOT count.
+- **A1-FR-006**: The program recap's weeks on target MUST count the same dates.
+- **A1-FR-007**: The response shape of `GET /participation` MUST NOT change.
+
+The stored day streak over scheduled opportunities (`GetDayStreak`) is unchanged; the app shows
+weeks on target, which reads participation.
+

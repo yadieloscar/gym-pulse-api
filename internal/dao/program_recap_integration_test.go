@@ -131,7 +131,8 @@ func TestProgramRecapRead(t *testing.T) {
 	athlete.performed(t, &foreign, "2026-09-08", "completed", lifted("Back Squat", 600, 1))
 	athlete.performed(t, nil, "2026-09-10", "completed", lifted("Back Squat", 700, 1))
 
-	// Trained dates: only participated days inside 09-07..09-21.
+	// Trained dates: participated days inside 09-07..09-21, and 09-08, where
+	// a completed session was logged with no stored outcome.
 	athlete.trained(t, "2026-09-06", true)
 	athlete.trained(t, "2026-09-07", true)
 	athlete.trained(t, "2026-09-10", true)
@@ -155,7 +156,7 @@ func TestProgramRecapRead(t *testing.T) {
 			{Date: "2026-09-07", Status: "completed"}, {Date: "2026-09-09", Status: "incomplete"},
 			{Date: "2026-09-11", Status: "missed"}, {Date: "2026-09-21", Status: "completed"},
 		},
-		TrainedDates: []string{"2026-09-07", "2026-09-10", "2026-09-21"},
+		TrainedDates: []string{"2026-09-07", "2026-09-08", "2026-09-10", "2026-09-21"},
 		WeeksOff:     []string{"2026-09-14"},
 		LiftDays: []ProgramRecapLiftDay{
 			{Name: "back squat", Date: "2026-09-07", Weight: 185, Reps: 8},
