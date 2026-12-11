@@ -358,13 +358,42 @@ func (r *participationDAO) List(ctx context.Context, userID uuid.UUID, from, to 
 	return scanParticipation(rows)
 }
 
-// selectParticipation reads a range's stored day outcomes; $1 is the user,
-// $2 and $3 the range.
+// loggedTrainingDatesSQL lists the dates in a range on which a workout logged
+// in GymPulse has work in it, finished or not (API spec 006 Amendment A1): a
+// day log other than rest, or a workout session that was not discarded and is
+// completed or has a set marked done. $1 is the user, $2 and $3 the range.
+const loggedTrainingDatesSQL = `
+		SELECT date FROM day_logs
+		WHERE user_id=$1 AND date BETWEEN $2 AND $3 AND type_id <> 'rest'
+		UNION
+		SELECT ws.date FROM workout_sessions ws
+		WHERE ws.user_id=$1 AND ws.date BETWEEN $2 AND $3 AND ws.status <> 'discarded'
+		  AND (ws.status='completed' OR EXISTS (
+		    SELECT 1 FROM set_logs sl WHERE sl.workout_session_id=ws.id AND sl.completed=true))`
+
+// selectParticipation reads a range's day outcomes; $1 is the user, $2 and $3
+// the range. A day is participated when its stored outcome says so or a
+// logged workout is on it, so a workout that was never finished, or one
+// started off the plan, counts without a stored row. Such a day is returned
+// with a stable id made from the user and the date.
 const selectParticipation = `
-		SELECT id, to_char(date, 'YYYY-MM-DD'), scheduled_opportunity, participated,
-		       finalized_at, timezone, to_char(local_date, 'YYYY-MM-DD'), revision
-		FROM day_participation WHERE user_id=$1 AND date BETWEEN $2 AND $3
-		ORDER BY date`
+		WITH logged AS (` + loggedTrainingDatesSQL + `),
+		days AS (
+		  SELECT date FROM day_participation WHERE user_id=$1 AND date BETWEEN $2 AND $3
+		  UNION
+		  SELECT date FROM logged)
+		SELECT COALESCE(dp.id, md5($1::text || days.date::text)::uuid),
+		       to_char(days.date, 'YYYY-MM-DD'),
+		       COALESCE(dp.scheduled_opportunity, false),
+		       COALESCE(dp.participated, false) OR logged.date IS NOT NULL,
+		       COALESCE(dp.finalized_at, now()),
+		       COALESCE(dp.timezone, (SELECT timezone FROM training_profiles WHERE user_id=$1), 'UTC'),
+		       to_char(COALESCE(dp.local_date, days.date), 'YYYY-MM-DD'),
+		       COALESCE(dp.revision, 1)
+		FROM days
+		LEFT JOIN day_participation dp ON dp.user_id=$1 AND dp.date=days.date
+		LEFT JOIN logged ON logged.date=days.date
+		ORDER BY days.date`
 
 func scanParticipation(rows pgx.Rows) ([]model.DayParticipation, error) {
 	outcomes := []model.DayParticipation{}
