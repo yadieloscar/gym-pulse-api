@@ -72,3 +72,12 @@ resources read by US3. Verification follows all stories. The API deploys before 
 - [x] T031 Migration 058 removes earlier sauna-only credit, with a postcondition check
 - [x] T032 Unit and integration tests for the rule and the backfill
 - [x] T033 `docs/CONTRACTS.md`, `docs/DATABASE_DESIGN.md`, and the spec amendment
+
+## Amendment A2: an Apple Health import earns no training day unless tied to a planned session (2026-12-10)
+
+- [x] T034 One rule for uncredited activities (`uncreditedActivitySQL`, `isUncreditedActivity`) in `GetWeeklyCount`, `PerformedDates`, `recomputeParticipation`, and `Create` (`internal/dao`)
+- [x] T035 `Link` credits the date of an activity that was uncredited; `Unlink` removes that credit when nothing else earns it
+- [x] T036 Migration 059 removes earlier import-only credit, with a postcondition check
+- [x] T037 Unit and integration tests for the rule, tie and untie, and the backfill
+- [x] T038 `docs/CONTRACTS.md`, `docs/DATABASE_DESIGN.md`, and the spec amendment
+

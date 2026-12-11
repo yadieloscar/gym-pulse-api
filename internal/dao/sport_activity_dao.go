@@ -20,19 +20,38 @@ const sportActivityColumns = `id, to_char(date, 'YYYY-MM-DD'), sport_id, sport_n
 		       duration_minutes, notes, source, external_id, distance_meters,
 		       energy_kcal, avg_heart_rate_bpm, perceived_effort, setting, scheduled_workout_id, created_at, updated_at`
 
-// saunaActivitySQL matches a sauna the athlete timed: the app saves it as an
-// unlinked "Other" activity named "Sauna". A sauna is a note on the day, so it
-// earns no training day, weekly count, or participation. A sauna recorded
-// against a planned sport session still completes that session and counts.
-// The columns are unqualified; every query that uses it reads sport_activities
-// under one name.
-const saunaActivitySQL = `(sport_id='other' AND lower(btrim(sport_name))='sauna' AND scheduled_workout_id IS NULL)`
+// uncreditedActivitySQL matches a sport activity that earns no training day,
+// weekly count, or participation while it is not linked to a planned sport
+// session. Two kinds do: a sauna the athlete timed (the app saves it as an
+// "Other" activity named "Sauna"), which is a note on the day; and a workout
+// imported from Apple Health, which the athlete did not record in GymPulse
+// (a walk the watch logged by itself). Either one recorded against a planned
+// sport session completes that session and counts. The columns are
+// unqualified; every query that uses it reads sport_activities under one name.
+const uncreditedActivitySQL = `(scheduled_workout_id IS NULL AND (source='apple_health' OR (sport_id='other' AND lower(btrim(sport_name))='sauna')))`
 
-// isSaunaActivity is saunaActivitySQL for an activity about to be written.
-func isSaunaActivity(activity *model.SportActivity) bool {
-	return activity.SportID == "other" &&
-		strings.EqualFold(strings.TrimSpace(activity.SportName), "sauna") &&
-		activity.ScheduledWorkoutID == nil
+// isUncreditedActivity is uncreditedActivitySQL for an activity about to be written.
+func isUncreditedActivity(activity *model.SportActivity) bool {
+	if activity.ScheduledWorkoutID != nil {
+		return false
+	}
+	return activity.Source == model.ActivitySourceAppleHealth ||
+		(activity.SportID == "other" && strings.EqualFold(strings.TrimSpace(activity.SportName), "sauna"))
+}
+
+// creditSportParticipation marks the activity's date as trained.
+func creditSportParticipation(ctx context.Context, tx pgx.Tx, userID uuid.UUID, date, timezone string) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO day_participation (
+			user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
+		VALUES ($1,$2,false,true,$3,$4,$2)
+		ON CONFLICT (user_id, date) DO UPDATE SET
+			participated=true,
+			scheduled_opportunity=day_participation.scheduled_opportunity OR EXCLUDED.scheduled_opportunity,
+			revision=day_participation.revision+1`, userID, date, time.Now().UTC(), timezone); err != nil {
+		return fmt.Errorf("preserving sport participation: %w", err)
+	}
+	return nil
 }
 
 type SportActivityDAO interface {
@@ -168,18 +187,10 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 		}
 	}
 
-	// A sauna is a note on the day: it credits no participation.
-	if !isSaunaActivity(activity) {
-		now := time.Now().UTC()
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO day_participation (
-				user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
-			VALUES ($1,$2,false,true,$3,$4,$2)
-			ON CONFLICT (user_id, date) DO UPDATE SET
-				participated=true,
-				scheduled_opportunity=day_participation.scheduled_opportunity OR EXCLUDED.scheduled_opportunity,
-				revision=day_participation.revision+1`, userID, activity.Date, now, timezone); err != nil {
-			return nil, model.SportActivityCreated, fmt.Errorf("preserving sport participation: %w", err)
+	// A sauna or an unlinked Apple Health import credits no participation.
+	if !isUncreditedActivity(activity) {
+		if err := creditSportParticipation(ctx, tx, userID, activity.Date, timezone); err != nil {
+			return nil, model.SportActivityCreated, err
 		}
 	}
 
@@ -205,6 +216,37 @@ func scanSportActivity(row rowScanner, activity *model.SportActivity) error {
 		&activity.DurationMinutes, &activity.Notes, &activity.Source, &activity.ExternalID,
 		&activity.DistanceMeters, &activity.EnergyKcal, &activity.AvgHeartRateBPM,
 		&activity.PerceivedEffort, &activity.Setting, &activity.ScheduledWorkoutID, &activity.CreatedAt, &activity.UpdatedAt)
+}
+
+// dropUnearnedSportCredit removes a date's participation when nothing on it
+// earns one any more: no credited sport activity, no workout session that was
+// not discarded, no completed or incomplete scheduled workout, and no day log
+// other than rest. A day left with neither a scheduled opportunity nor
+// participation is removed, as the delete route does.
+func dropUnearnedSportCredit(ctx context.Context, tx pgx.Tx, userID uuid.UUID, date string) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE day_participation dp SET participated=false, revision=dp.revision+1
+		WHERE dp.user_id=$1 AND dp.date=$2 AND dp.participated
+		  AND NOT EXISTS (
+		    SELECT 1 FROM sport_activities WHERE user_id=$1 AND date=$2
+		      AND NOT `+uncreditedActivitySQL+`)
+		  AND NOT EXISTS (
+		    SELECT 1 FROM workout_sessions ws
+		    WHERE ws.user_id=$1 AND ws.date=$2 AND ws.status <> 'discarded')
+		  AND NOT EXISTS (
+		    SELECT 1 FROM scheduled_workouts sw
+		    WHERE sw.user_id=$1 AND sw.date=$2 AND sw.status IN ('completed','incomplete'))
+		  AND NOT EXISTS (
+		    SELECT 1 FROM day_logs dl
+		    WHERE dl.user_id=$1 AND dl.date=$2 AND dl.type_id <> 'rest')`, userID, date); err != nil {
+		return fmt.Errorf("dropping unearned sport credit: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM day_participation
+		WHERE user_id=$1 AND date=$2 AND NOT scheduled_opportunity AND NOT participated`, userID, date); err != nil {
+		return fmt.Errorf("dropping empty participation: %w", err)
+	}
+	return nil
 }
 
 // completeSportSession marks a linked session completed and clears any skip.
@@ -303,9 +345,23 @@ func (r *sportActivityDAO) Link(ctx context.Context, userID, activityID uuid.UUI
 	if session.Status == model.WorkoutStatusCompleted || session.Sport.SportActivityID != nil {
 		return nil, false, &model.SportSessionConflictError{Message: "sport session is already completed", Status: session.Status, Reason: "session_completed", Authoritative: session}
 	}
-	// The activity already credited its own date, so linking writes no participation.
 	if _, err := tx.Exec(ctx, `UPDATE sport_activities SET scheduled_workout_id=$3, updated_at=now() WHERE id=$1 AND user_id=$2`, activityID, userID, session.ID); err != nil {
 		return nil, false, fmt.Errorf("linking sport activity: %w", err)
+	}
+	// An activity that earned no training day while unlinked (a sauna, an Apple
+	// Health import) counts once the athlete ties it to a planned session. Any
+	// other activity already credited its own date.
+	if isUncreditedActivity(activity) {
+		var timezone string
+		if err := tx.QueryRow(ctx, `SELECT timezone FROM training_profiles WHERE user_id=$1`, userID).Scan(&timezone); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, false, &model.NotFoundError{Message: "training profile not found"}
+			}
+			return nil, false, fmt.Errorf("loading participation timezone: %w", err)
+		}
+		if err := creditSportParticipation(ctx, tx, userID, activity.Date, timezone); err != nil {
+			return nil, false, err
+		}
 	}
 	if err := completeSportSession(ctx, tx, userID, session.ID); err != nil {
 		return nil, false, err
@@ -357,7 +413,8 @@ func (r *sportActivityDAO) Unlink(ctx context.Context, userID, activityID uuid.U
 		return nil, false, fmt.Errorf("unlinking sport activity: %w", err)
 	}
 	// Today or later reopens the session; an earlier date is missed again and
-	// stays finalized. The activity and its own date's credit are unchanged.
+	// stays finalized. The activity is unchanged, and so is its own date's
+	// credit unless the activity counts only while linked (see below).
 	var status string
 	if err := tx.QueryRow(ctx, `
 		UPDATE scheduled_workouts SET
@@ -377,6 +434,15 @@ func (r *sportActivityDAO) Unlink(ctx context.Context, userID, activityID uuid.U
 				scheduled_opportunity=true,
 				revision=day_participation.revision+1`, userID, session.Date, timezone); err != nil {
 			return nil, false, fmt.Errorf("recording missed sport opportunity: %w", err)
+		}
+	}
+	// Unlinked again, a sauna or an Apple Health import no longer counts: its
+	// date keeps its credit only when something else on it earns one.
+	unlinked := *activity
+	unlinked.ScheduledWorkoutID = nil
+	if isUncreditedActivity(&unlinked) {
+		if err := dropUnearnedSportCredit(ctx, tx, userID, activity.Date); err != nil {
+			return nil, false, err
 		}
 	}
 	result, err := linkResult(ctx, tx, userID, activityID, session.ID)

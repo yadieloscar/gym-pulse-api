@@ -1252,7 +1252,7 @@ Apple Health export record, then recomputes that date's participation from
 what remains: the day keeps a scheduled opportunity only if another scheduled
 workout is on it, and counts as participated only if another completed or
 incomplete scheduled workout, a completed workout session, or a sport activity
-other than a sauna (see "Sport activities") remains. A day left with neither is removed, so stats and the day streak no
+other than a sauna or an unlinked Apple Health import (see "Sport activities") remains. A day left with neither is removed, so stats and the day streak no
 longer count the deleted workout. A linked sport activity stays in history,
 unlinked. The workout already written to Apple Health stays on the device.
 
@@ -1576,6 +1576,20 @@ streak, and the participation recompute after a workout delete. A sauna
 recorded against a planned sport session still completes that session and
 counts. Request and response shapes are unchanged. Migration 058 removes the
 credit earlier saunas were given on days with nothing else on them.
+
+An Apple Health import earns no training day unless it is tied to a planned
+sport session. An activity with `source` `"apple_health"` and no
+`scheduled_workout_id` is stored and listed like any other activity, but its
+date gets no participation and is left out of the weekly count, the week
+streak, and the participation recompute after a workout delete. It counts in
+three cases: the import matches an open planned session of its sport on its
+date (the existing match on create), the request carries a
+`scheduled_workout_id`, or the athlete ties it later with
+`POST /sport-activities/{id}/link`, which now credits the activity's date.
+`POST /sport-activities/{id}/unlink` removes that credit when nothing else on
+the date earns one. An activity typed in GymPulse (`source` `"manual"`) counts
+as before. Request and response shapes are unchanged. Migration 059 removes
+the credit earlier imports gave days with nothing else on them.
 
 Contract 1.24.0 adds optional `setting`, `"indoor"` or `"outdoor"`: where the
 session took place. It is accepted for any `source`, returned when set, and
