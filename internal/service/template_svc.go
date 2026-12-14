@@ -117,6 +117,17 @@ func (s *templateService) validateRequest(req model.CreateTemplateRequest) error
 			return err
 		}
 	}
+	// Normalized in place: a group of one is saved as not grouped.
+	groups := make([]*int, len(req.Exercises))
+	for i := range req.Exercises {
+		groups[i] = req.Exercises[i].SupersetGroup
+	}
+	if err := model.NormalizeSupersetGroups(groups, "exercises"); err != nil {
+		return err
+	}
+	for i := range req.Exercises {
+		req.Exercises[i].SupersetGroup = groups[i]
+	}
 	return nil
 }
 
@@ -171,6 +182,7 @@ func toExercises(reqs []model.CreateExerciseRequest) []model.Exercise {
 			DurationSeconds: r.DurationSeconds,
 			Intensity:       r.Intensity,
 			Notes:           r.Notes,
+			SupersetGroup:   r.SupersetGroup,
 		}
 	}
 	return exercises

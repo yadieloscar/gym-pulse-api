@@ -128,6 +128,7 @@ type ExportTemplateExercise struct {
 	DurationSeconds *int     `json:"duration_seconds"`
 	Intensity       *string  `json:"intensity"`
 	Notes           *string  `json:"notes"`
+	SupersetGroup   *int     `json:"superset_group"`
 }
 
 // ExportSportActivity is a recorded sport session.

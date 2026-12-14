@@ -644,11 +644,40 @@ func mergeStartedSession(ctx context.Context, tx pgx.Tx, userID, workoutID uuid.
 	if err := insertScheduledSetGroups(ctx, tx, []scheduledSetGroup{{workoutID: workoutID, sets: added}}); err != nil {
 		return err
 	}
+	if err := regroupStartedSession(ctx, tx, workoutID, unit); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE scheduled_workouts SET name=$2, sequence_position=$3, updated_at=now() WHERE id=$1 AND user_id=$4`, workoutID, unit.Name, unit.SequencePosition, userID); err != nil {
 		return fmt.Errorf("renaming a started session: %w", err)
 	}
 	// Recounts done sets against the new total and bumps the revision.
 	return updateScheduledStatus(ctx, tx, userID, workoutID)
+}
+
+// regroupStartedSession gives every set of a started session the superset
+// group its exercise has in the edited workout, so a logged set that stayed
+// agrees with the open sets added beside it. A logged set whose exercise the
+// edit removed is no longer grouped.
+func regroupStartedSession(ctx context.Context, tx pgx.Tx, workoutID uuid.UUID, unit *model.ProgramWorkout) error {
+	orders := make([]int32, 0, len(unit.Exercises))
+	groups := make([]*int32, 0, len(unit.Exercises))
+	for i := range unit.Exercises {
+		orders = append(orders, int32(unit.Exercises[i].ExerciseOrder)) //nolint:gosec // bounded by the unit's exercise count
+		var group *int32
+		if unit.Exercises[i].SupersetGroup != nil {
+			value := int32(*unit.Exercises[i].SupersetGroup) //nolint:gosec // validated to 1..20
+			group = &value
+		}
+		groups = append(groups, group)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE scheduled_sets ss SET superset_group=(
+			SELECT edited.superset_group FROM unnest($2::int[], $3::int[]) AS edited(exercise_order, superset_group)
+			WHERE edited.exercise_order=ss.exercise_order LIMIT 1)
+		WHERE ss.scheduled_workout_id=$1`, workoutID, orders, groups); err != nil {
+		return fmt.Errorf("regrouping a started session's sets: %w", err)
+	}
+	return nil
 }
 
 // DeleteProgram removes a saved program and its planned unstarted sessions.
@@ -925,7 +954,7 @@ func loadLegacyWeeklyAssignments(ctx context.Context, tx pgx.Tx, userID uuid.UUI
 		       wt.created_at, wt.updated_at,
 		       e.id, e.template_id, e.catalog_id, e.name, e.sort_order,
 		       e.sets, e.reps, e.weight, e.rest_seconds, e.duration_minutes,
-		       e.duration_seconds, e.intensity, e.notes
+		       e.duration_seconds, e.intensity, e.notes, e.superset_group
 		FROM weekly_plans wp
 		JOIN workout_templates wt ON wt.id=wp.template_id AND wt.user_id=wp.user_id
 		JOIN exercises e ON e.template_id=wt.id
@@ -949,6 +978,7 @@ func loadLegacyWeeklyAssignments(ctx context.Context, tx pgx.Tx, userID uuid.UUI
 			&exercise.ID, &exercise.TemplateID, &exercise.CatalogID, &exercise.Name,
 			&exercise.SortOrder, &exercise.Sets, &exercise.Reps, &exercise.Weight,
 			&exercise.RestSeconds, &exercise.DurationMinutes, &exercise.DurationSeconds, &exercise.Intensity, &exercise.Notes,
+			&exercise.SupersetGroup,
 		); err != nil {
 			return nil, fmt.Errorf("scanning owned legacy weekly plan: %w", err)
 		}
@@ -1000,7 +1030,7 @@ func loadScheduledWorkout(ctx context.Context, tx pgx.Tx, userID, workoutID uuid
 		SELECT ss.id, ss.program_exercise_id, ss.catalog_id, ss.exercise_name,
 		       ss.exercise_category, ss.exercise_modality, ss.exercise_order,
 		       ss.set_index, ss.target_reps, ss.target_weight,
-		       ss.target_duration_seconds, ss.rest_seconds, ss.notes,
+		       ss.target_duration_seconds, ss.rest_seconds, ss.notes, ss.superset_group,
 		       (sl.id IS NOT NULL) AS checked, sl.id,
 		       sl.actual_reps, sl.actual_weight, sl.duration_seconds
 		FROM scheduled_sets ss
@@ -1025,7 +1055,7 @@ func loadScheduledWorkout(ctx context.Context, tx pgx.Tx, userID, workoutID uuid
 			&set.ID, &set.ProgramExerciseID, &set.CatalogID, &set.ExerciseName,
 			&set.ExerciseCategory, &set.ExerciseModality, &set.ExerciseOrder,
 			&set.SetIndex, &set.TargetReps, &set.TargetWeight,
-			&set.TargetDurationSeconds, &set.RestSeconds, &set.Notes, &set.Checked,
+			&set.TargetDurationSeconds, &set.RestSeconds, &set.Notes, &set.SupersetGroup, &set.Checked,
 			&set.PerformedSetID, &set.ActualReps, &set.ActualWeight,
 			&set.ActualDurationSeconds,
 		); err != nil {

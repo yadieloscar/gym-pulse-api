@@ -254,7 +254,8 @@ func sameUnitContent(a, b *ProgramWorkout) bool {
 			x.ExerciseOrder != y.ExerciseOrder || x.TargetSets != y.TargetSets ||
 			!equalPtr(x.CatalogID, y.CatalogID) || !equalPtr(x.TargetReps, y.TargetReps) ||
 			!equalPtr(x.TargetWeight, y.TargetWeight) || !equalPtr(x.TargetDurationSeconds, y.TargetDurationSeconds) ||
-			!equalPtr(x.RestSeconds, y.RestSeconds) || !equalPtr(x.Notes, y.Notes) {
+			!equalPtr(x.RestSeconds, y.RestSeconds) || !equalPtr(x.Notes, y.Notes) ||
+			!equalPtr(x.SupersetGroup, y.SupersetGroup) {
 			return false
 		}
 	}

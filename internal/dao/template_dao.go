@@ -105,7 +105,7 @@ func (r *templateDAO) GetByID(ctx context.Context, userID, templateID uuid.UUID)
 
 func (r *templateDAO) getExercises(ctx context.Context, templateID uuid.UUID) ([]model.Exercise, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, template_id, catalog_id, name, sort_order, sets, reps, weight, rest_seconds, duration_minutes, duration_seconds, intensity, notes
+		SELECT id, template_id, catalog_id, name, sort_order, sets, reps, weight, rest_seconds, duration_minutes, duration_seconds, intensity, notes, superset_group
 		FROM exercises
 		WHERE template_id = $1
 		ORDER BY sort_order`,
@@ -122,7 +122,7 @@ func (r *templateDAO) getExercises(ctx context.Context, templateID uuid.UUID) ([
 		if err := rows.Scan(
 			&e.ID, &e.TemplateID, &e.CatalogID, &e.Name, &e.SortOrder,
 			&e.Sets, &e.Reps, &e.Weight, &e.RestSeconds,
-			&e.DurationMinutes, &e.DurationSeconds, &e.Intensity, &e.Notes,
+			&e.DurationMinutes, &e.DurationSeconds, &e.Intensity, &e.Notes, &e.SupersetGroup,
 		); err != nil {
 			return nil, fmt.Errorf("scanning exercise: %w", err)
 		}
@@ -214,12 +214,12 @@ func insertTemplateExercises(ctx context.Context, tx pgx.Tx, t *model.WorkoutTem
 		e.TemplateID = t.ID
 		e.SortOrder = i
 		batch.Queue(`
-			INSERT INTO exercises (template_id, catalog_id, name, sort_order, sets, reps, weight, rest_seconds, duration_minutes, duration_seconds, intensity, notes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			INSERT INTO exercises (template_id, catalog_id, name, sort_order, sets, reps, weight, rest_seconds, duration_minutes, duration_seconds, intensity, notes, superset_group)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING id`,
 			e.TemplateID, e.CatalogID, e.Name, e.SortOrder,
 			e.Sets, e.Reps, e.Weight, e.RestSeconds,
-			e.DurationMinutes, e.DurationSeconds, e.Intensity, e.Notes)
+			e.DurationMinutes, e.DurationSeconds, e.Intensity, e.Notes, e.SupersetGroup)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for i := range t.Exercises {

@@ -8,7 +8,7 @@
 
 **Created**: 2026-12-14
 
-**Status**: Draft. The owner chose the feature on 2026-12-14; the app sibling's open questions (Q1 to Q3) do not change this API scope, so planning here may start once the owner confirms the feature's shape.
+**Status**: Approved (owner chose the feature and its shape on 2026-12-14; see the app sibling's Clarifications).
 
 **Input**: Owner, 2026-12-14: supersets and circuits. The athlete groups two or more exercises in a workout so the player alternates them and rests after the round instead of after each set.
 
@@ -33,7 +33,7 @@ Governing product rules: workspace `docs/PRODUCT.md`. This feature adds one line
 | D6 | Dated workouts | `scheduled_sets` repeats the group number on every set of the exercise, as it repeats the name. A program workout's groups are copied to its dated workouts when they are laid out, and a change to a program's groups re-lays the untouched dated workouts exactly as a change to its sets does today. |
 | D7 | Swap | The replacement keeps the group. When a swap splits an exercise (some sets performed), both parts keep it. |
 | D8 | Skip and remove-set | Unchanged routes. After a skip that leaves one exercise of a group with any set, that exercise's sets are saved as not grouped (D4). Performed sets are never renamed, removed, or reordered by this. |
-| D9 | Off-plan logs | A `set_logs` item may carry `superset_group`, so a past off-plan workout still shows its groups after the saved workout is changed or deleted. Sets of the same exercise must carry the same value. |
+| D9 | Off-plan logs | A `set_logs` item may carry `superset_group`, so a past off-plan workout still shows its groups after the saved workout is changed or deleted. Sets of the same exercise must carry the same value. A log's sets carry no order, so adjacency and group size are not checked there. |
 | D10 | Numbers | 1 to 20 per workout. They are labels, not an order: the app sends whatever it likes inside that range and the API returns it unchanged, apart from D4. |
 | D11 | Starters, the program engine, and the history import | Unchanged: none of them creates a group. |
 
@@ -50,7 +50,7 @@ The athlete pairs Bench press with Bent-over row in a saved workout, and three e
 1. **Given** a saved workout, **When** it is saved with two adjacent exercises carrying `superset_group: 1`, **Then** a read returns both with `1` and every other exercise with `null`.
 2. **Given** a program workout saved with a group, **When** the program is started, **Then** every set of those exercises in the dated workouts carries the group number.
 3. **Given** a request whose two members of a group have another exercise between them, **Then** the answer is 422 and nothing is saved.
-4. **Given** a request made by a client that has never heard of groups (no key), **When** it replaces a saved workout or a program, **Then** exercises it sends are saved as not grouped for a saved workout, and a program workout sent without the key keeps the stored groups of the exercises it still names by `id`.
+4. **Given** a request made by a client that has never heard of groups (no key), **When** it replaces a saved workout or a program, **Then** the exercises it sends are saved as not grouped. Both routes replace the whole exercise list, and no group exists until the app that makes them ships (Compatibility and rollout).
 
 ### User Story 2 - A dated workout keeps its groups through today's changes (Priority: P1)
 
@@ -87,7 +87,7 @@ The athlete pairs Bench press with Bent-over row in a saved workout, and three e
 - **FR-005**: Swap keeps the group; skip clears it from a member left alone; remove-set changes nothing about groups.
 - **FR-006**: No existing row changes: the migration adds nullable columns only, and every workout saved before it reads as not grouped.
 - **FR-007**: Ownership, idempotency, revision checks, and error shapes of every touched route are unchanged.
-- **FR-008**: The data export includes the field wherever it already exports the exercise or set it belongs to.
+- **FR-008**: The data export includes the field on a saved workout's exercises.
 
 ## Non-goals
 
@@ -104,6 +104,6 @@ The athlete pairs Bench press with Bent-over row in a saved workout, and three e
 ## Compatibility and rollout
 
 - Additive, contract 1.25.0, migration 060 (nullable columns only).
-- Old app, new API: the old app never sends the key. Its saves of a saved workout clear that workout's groups, which only matters once a newer app has made some; the app sibling ships after this API, so no group exists before then.
+- Old app, new API: the old app never sends the key. Its saves of a saved workout or a program clear the groups in what it saves, which only matters once a newer app has made some; the app sibling ships after this API, so no group exists before then.
 - New app, old API: the app sees no key and does not offer groups.
 - Deploy this API before the app change is installed.

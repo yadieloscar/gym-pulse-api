@@ -129,7 +129,7 @@ const (
 		SELECT ss.scheduled_workout_id, ss.id, ss.program_exercise_id, ss.catalog_id,
 		       ss.exercise_name, ss.exercise_category, ss.exercise_modality,
 		       ss.exercise_order, ss.set_index, ss.target_reps, ss.target_weight,
-		       ss.target_duration_seconds, ss.rest_seconds, ss.notes,
+		       ss.target_duration_seconds, ss.rest_seconds, ss.notes, ss.superset_group,
 		       (sl.id IS NOT NULL), sl.id, sl.actual_reps, sl.actual_weight, sl.duration_seconds
 		FROM scheduled_sets ss
 		JOIN scheduled_workouts sw ON sw.id=ss.scheduled_workout_id AND sw.user_id=$1
@@ -192,7 +192,7 @@ func scanListRequiredSets(rows pgx.Rows, workouts []model.ScheduledWorkout, inde
 	for rows.Next() {
 		var workoutID uuid.UUID
 		var set model.ScheduledSet
-		if err := rows.Scan(&workoutID, &set.ID, &set.ProgramExerciseID, &set.CatalogID, &set.ExerciseName, &set.ExerciseCategory, &set.ExerciseModality, &set.ExerciseOrder, &set.SetIndex, &set.TargetReps, &set.TargetWeight, &set.TargetDurationSeconds, &set.RestSeconds, &set.Notes, &set.Checked, &set.PerformedSetID, &set.ActualReps, &set.ActualWeight, &set.ActualDurationSeconds); err != nil {
+		if err := rows.Scan(&workoutID, &set.ID, &set.ProgramExerciseID, &set.CatalogID, &set.ExerciseName, &set.ExerciseCategory, &set.ExerciseModality, &set.ExerciseOrder, &set.SetIndex, &set.TargetReps, &set.TargetWeight, &set.TargetDurationSeconds, &set.RestSeconds, &set.Notes, &set.SupersetGroup, &set.Checked, &set.PerformedSetID, &set.ActualReps, &set.ActualWeight, &set.ActualDurationSeconds); err != nil {
 			return fmt.Errorf("scanning scheduled set: %w", err)
 		}
 		if i, ok := index[workoutID]; ok {
@@ -247,7 +247,7 @@ func (r *scheduleDAO) loadSets(ctx context.Context, userID uuid.UUID, w *model.S
 		SELECT ss.id, ss.program_exercise_id, ss.catalog_id, ss.exercise_name,
 		       ss.exercise_category, ss.exercise_modality, ss.exercise_order,
 		       ss.set_index, ss.target_reps, ss.target_weight,
-		       ss.target_duration_seconds, ss.rest_seconds, ss.notes,
+		       ss.target_duration_seconds, ss.rest_seconds, ss.notes, ss.superset_group,
 		       (sl.id IS NOT NULL) AS checked, sl.id,
 		       sl.actual_reps, sl.actual_weight, sl.duration_seconds
 		FROM scheduled_sets ss
@@ -273,7 +273,7 @@ func (r *scheduleDAO) loadSets(ctx context.Context, userID uuid.UUID, w *model.S
 			&s.ID, &s.ProgramExerciseID, &s.CatalogID, &s.ExerciseName,
 			&s.ExerciseCategory, &s.ExerciseModality, &s.ExerciseOrder, &s.SetIndex,
 			&s.TargetReps, &s.TargetWeight, &s.TargetDurationSeconds, &s.RestSeconds,
-			&s.Notes, &s.Checked, &s.PerformedSetID, &s.ActualReps,
+			&s.Notes, &s.SupersetGroup, &s.Checked, &s.PerformedSetID, &s.ActualReps,
 			&s.ActualWeight, &s.ActualDurationSeconds,
 		); err != nil {
 			return fmt.Errorf("scanning scheduled set: %w", err)
@@ -521,13 +521,13 @@ func (r *scheduleDAO) RecoverIdempotent(ctx context.Context, userID uuid.UUID, d
 	}
 	source.RequiredSets = []model.ScheduledSet{}
 	source.ExtraSets = []model.PerformedSet{}
-	rows, err := tx.Query(ctx, `SELECT program_exercise_id, catalog_id, exercise_name, exercise_category, exercise_modality, exercise_order, set_index, target_reps, target_weight, target_duration_seconds, rest_seconds, notes FROM scheduled_sets WHERE scheduled_workout_id=$1 ORDER BY exercise_order,set_index`, source.ID)
+	rows, err := tx.Query(ctx, `SELECT program_exercise_id, catalog_id, exercise_name, exercise_category, exercise_modality, exercise_order, set_index, target_reps, target_weight, target_duration_seconds, rest_seconds, notes, superset_group FROM scheduled_sets WHERE scheduled_workout_id=$1 ORDER BY exercise_order,set_index`, source.ID)
 	if err != nil {
 		return nil, false, fmt.Errorf("querying recovery sets: %w", err)
 	}
 	for rows.Next() {
 		var set model.ScheduledSet
-		if err := rows.Scan(&set.ProgramExerciseID, &set.CatalogID, &set.ExerciseName, &set.ExerciseCategory, &set.ExerciseModality, &set.ExerciseOrder, &set.SetIndex, &set.TargetReps, &set.TargetWeight, &set.TargetDurationSeconds, &set.RestSeconds, &set.Notes); err != nil {
+		if err := rows.Scan(&set.ProgramExerciseID, &set.CatalogID, &set.ExerciseName, &set.ExerciseCategory, &set.ExerciseModality, &set.ExerciseOrder, &set.SetIndex, &set.TargetReps, &set.TargetWeight, &set.TargetDurationSeconds, &set.RestSeconds, &set.Notes, &set.SupersetGroup); err != nil {
 			rows.Close()
 			return nil, false, fmt.Errorf("scanning recovery set: %w", err)
 		}
@@ -629,11 +629,11 @@ func insertScheduledSetGroups(ctx context.Context, tx pgx.Tx, groups []scheduled
 				INSERT INTO scheduled_sets (
 					scheduled_workout_id, program_exercise_id, catalog_id, exercise_name,
 					exercise_category, exercise_modality, exercise_order, set_index,
-					target_reps, target_weight, target_duration_seconds, rest_seconds, notes)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+					target_reps, target_weight, target_duration_seconds, rest_seconds, notes, superset_group)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 				group.workoutID, s.ProgramExerciseID, s.CatalogID, s.ExerciseName,
 				s.ExerciseCategory, s.ExerciseModality, s.ExerciseOrder, s.SetIndex,
-				s.TargetReps, s.TargetWeight, s.TargetDurationSeconds, s.RestSeconds, s.Notes)
+				s.TargetReps, s.TargetWeight, s.TargetDurationSeconds, s.RestSeconds, s.Notes, s.SupersetGroup)
 		}
 	}
 	if batch.Len() == 0 {

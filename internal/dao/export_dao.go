@@ -278,7 +278,7 @@ func readExportTemplates(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *
 	}
 
 	exerciseRows, err := tx.Query(ctx, `
-		SELECT e.template_id, e.name, e.sets, e.reps, e.weight, e.rest_seconds, e.duration_minutes, e.duration_seconds, e.intensity, e.notes
+		SELECT e.template_id, e.name, e.sets, e.reps, e.weight, e.rest_seconds, e.duration_minutes, e.duration_seconds, e.intensity, e.notes, e.superset_group
 		FROM exercises e
 		JOIN workout_templates t ON t.id = e.template_id
 		WHERE t.user_id=$1
@@ -290,7 +290,7 @@ func readExportTemplates(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *
 	for exerciseRows.Next() {
 		var parent uuid.UUID
 		var e model.ExportTemplateExercise
-		if err := exerciseRows.Scan(&parent, &e.Name, &e.Sets, &e.Reps, &e.Weight, &e.RestSeconds, &e.DurationMinutes, &e.DurationSeconds, &e.Intensity, &e.Notes); err != nil {
+		if err := exerciseRows.Scan(&parent, &e.Name, &e.Sets, &e.Reps, &e.Weight, &e.RestSeconds, &e.DurationMinutes, &e.DurationSeconds, &e.Intensity, &e.Notes, &e.SupersetGroup); err != nil {
 			return fmt.Errorf("scanning export template exercise: %w", err)
 		}
 		if i, ok := index[parent]; ok {

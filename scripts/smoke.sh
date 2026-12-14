@@ -340,6 +340,27 @@ else
   bad "GET programs/{id}/recap expected 404 NOT_FOUND envelope, got $resp" "$(echo "$body" | head -c 200)"
 fi
 
+# ---------- 8g. supersets and circuits (contract 1.25.0) ----------
+step "8g. a saved workout keeps a superset, clears a group of one, and refuses members that are apart"
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Smoke Superset","type_id":"push","subtype_id":"hypertrophy","exercises":[{"name":"Smoke Bench","sort_order":1,"sets":3,"reps":8,"superset_group":1},{"name":"Smoke Row","sort_order":2,"sets":3,"reps":10,"superset_group":1},{"name":"Smoke Curl","sort_order":3,"sets":2,"reps":12,"superset_group":7}]}')
+body=$(cat /tmp/smoke.body)
+if [ "$resp" = "201" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert [e['superset_group'] for e in d['exercises']]==[1,1,None]" "$body" 2>/dev/null; then
+  ok "POST /templates returns superset_group on every exercise: [1, 1, null]"
+else
+  bad "POST templates with a superset expected 201 and groups [1,1,null], got $resp" "$(echo "$body" | head -c 300)"
+fi
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Smoke Apart","type_id":"push","subtype_id":"hypertrophy","exercises":[{"name":"Smoke Bench","sort_order":1,"sets":3,"reps":8,"superset_group":1},{"name":"Smoke Curl","sort_order":2,"sets":2,"reps":12},{"name":"Smoke Row","sort_order":3,"sets":3,"reps":10,"superset_group":1}]}')
+body=$(cat /tmp/smoke.body)
+if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='exercises'" "$body" 2>/dev/null; then
+  ok "POST /templates refuses a superset whose members are apart with field exercises"
+else
+  bad "POST templates with members apart expected 422 field exercises, got $resp" "$(echo "$body" | head -c 300)"
+fi
+
 # ---------- 9. weekly volume series ----------
 step "9. GET /api/v1/stats/volume?weeks=4 returns a 4-week series"
 resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/stats/volume?weeks=4" "${auth[@]}")

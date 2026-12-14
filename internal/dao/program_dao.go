@@ -217,7 +217,7 @@ const programWorkoutsQuery = `
 		       pe.id, pe.catalog_id, pe.source_starter_exercise_id, pe.name,
 		       pe.category, pe.modality, pe.exercise_order, pe.target_sets,
 		       pe.target_reps, pe.target_weight, pe.target_duration_seconds,
-		       pe.rest_seconds, pe.notes
+		       pe.rest_seconds, pe.notes, pe.superset_group
 		FROM program_workouts pw
 		JOIN programs p ON p.id = pw.program_id AND p.user_id=$1
 		LEFT JOIN program_exercises pe ON pe.program_workout_id = pw.id
@@ -273,6 +273,7 @@ func scanProgramWorkouts(rows pgx.Rows, starter bool) ([]model.ProgramWorkout, e
 				&name, &category, &modality, &order,
 				&targetSets, &exercise.TargetReps, &exercise.TargetWeight,
 				&exercise.TargetDurationSeconds, &exercise.RestSeconds, &exercise.Notes,
+				&exercise.SupersetGroup,
 			)
 			if err != nil {
 				return nil, fmt.Errorf("scanning program workout: %w", err)
@@ -609,11 +610,11 @@ func insertProgramExercises(ctx context.Context, tx pgx.Tx, w *model.ProgramWork
 			INSERT INTO program_exercises (
 				program_workout_id, catalog_id, source_starter_exercise_id, name,
 				category, modality, exercise_order, target_sets, target_reps,
-				target_weight, target_duration_seconds, rest_seconds, notes)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+				target_weight, target_duration_seconds, rest_seconds, notes, superset_group)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 			w.ID, e.CatalogID, e.SourceStarterExerciseID, e.Name, e.Category,
 			e.Modality, e.ExerciseOrder, e.TargetSets, e.TargetReps, e.TargetWeight,
-			e.TargetDurationSeconds, e.RestSeconds, e.Notes)
+			e.TargetDurationSeconds, e.RestSeconds, e.Notes, e.SupersetGroup)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for j := range w.Exercises {
