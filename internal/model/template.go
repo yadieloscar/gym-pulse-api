@@ -23,6 +23,9 @@ type Exercise struct {
 	DurationSeconds *int    `json:"duration_seconds,omitempty"`
 	Intensity       *string `json:"intensity,omitempty"`
 	Notes           *string `json:"notes,omitempty"`
+	// SupersetGroup joins this exercise with its neighbours that carry the
+	// same number (contract 1.25.0); null means not grouped.
+	SupersetGroup *int `json:"superset_group"`
 }
 
 type WorkoutTemplate struct {
@@ -109,4 +112,7 @@ type CreateExerciseRequest struct {
 	DurationSeconds *int       `json:"duration_seconds,omitempty" validate:"omitempty,min=1,max=3600"`
 	Intensity       *string    `json:"intensity,omitempty" validate:"omitempty,oneof=easy moderate hard"`
 	Notes           *string    `json:"notes,omitempty"`
+	// SupersetGroup is 1 to 20, the same on exercises next to each other that
+	// are done in alternation. Absent or null means not grouped.
+	SupersetGroup *int `json:"superset_group,omitempty"`
 }

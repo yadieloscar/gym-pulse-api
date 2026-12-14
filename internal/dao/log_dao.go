@@ -160,7 +160,7 @@ func (r *logDAO) getSetLogs(ctx context.Context, dayLogID uuid.UUID) ([]model.Se
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, day_log_id, exercise_id, exercise_name, exercise_category,
 		       exercise_modality, set_index, target_reps, target_weight,
-		       actual_reps, actual_weight, duration_seconds, completed
+		       actual_reps, actual_weight, duration_seconds, completed, superset_group
 		FROM set_logs
 		WHERE day_log_id = $1
 		ORDER BY logged_at, exercise_id, set_index`,
@@ -177,7 +177,7 @@ func (r *logDAO) getSetLogs(ctx context.Context, dayLogID uuid.UUID) ([]model.Se
 		if err := rows.Scan(
 			&s.ID, &s.DayLogID, &s.ExerciseID, &s.ExerciseName, &s.ExerciseCategory,
 			&s.ExerciseModality, &s.SetIndex, &s.TargetReps, &s.TargetWeight,
-			&s.ActualReps, &s.ActualWeight, &s.DurationSeconds, &s.Completed,
+			&s.ActualReps, &s.ActualWeight, &s.DurationSeconds, &s.Completed, &s.SupersetGroup,
 		); err != nil {
 			return nil, fmt.Errorf("scanning set log: %w", err)
 		}
@@ -252,13 +252,13 @@ func insertSetLogs(ctx context.Context, tx pgx.Tx, dayLogID uuid.UUID, setLogs [
 				day_log_id, exercise_id, is_extra,
 				exercise_name, exercise_category, exercise_modality,
 				set_index, target_reps, target_weight, actual_reps,
-				actual_weight, duration_seconds, completed
+				actual_weight, duration_seconds, completed, superset_group
 			)
 			SELECT
 				$1, e.id, true,
 				e.name, wt.type_id,
 				CASE WHEN e.duration_minutes IS NULL THEN 'strength' ELSE 'cardio' END,
-				$3, $4, $5, $6, $7, $8, $9
+				$3, $4, $5, $6, $7, $8, $9, $10
 			FROM exercises e
 			JOIN workout_templates wt ON wt.id = e.template_id
 			JOIN day_logs dl ON dl.id = $1
@@ -268,7 +268,7 @@ func insertSetLogs(ctx context.Context, tx pgx.Tx, dayLogID uuid.UUID, setLogs [
 			RETURNING id`,
 			s.DayLogID, s.ExerciseID, s.SetIndex,
 			s.TargetReps, s.TargetWeight, s.ActualReps, s.ActualWeight,
-			s.DurationSeconds, s.Completed)
+			s.DurationSeconds, s.Completed, s.SupersetGroup)
 	}
 	results := tx.SendBatch(ctx, batch)
 	for i := range setLogs {
@@ -538,7 +538,7 @@ func (r *logDAO) getTemplate(ctx context.Context, userID, templateID uuid.UUID) 
 	}
 
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, template_id, name, sort_order, sets, reps, weight, rest_seconds, duration_seconds, notes
+		SELECT id, template_id, name, sort_order, sets, reps, weight, rest_seconds, duration_seconds, notes, superset_group
 		FROM exercises
 		WHERE template_id = $1
 		ORDER BY sort_order`,
@@ -553,7 +553,7 @@ func (r *logDAO) getTemplate(ctx context.Context, userID, templateID uuid.UUID) 
 		var e model.Exercise
 		if err := rows.Scan(
 			&e.ID, &e.TemplateID, &e.Name, &e.SortOrder,
-			&e.Sets, &e.Reps, &e.Weight, &e.RestSeconds, &e.DurationSeconds, &e.Notes,
+			&e.Sets, &e.Reps, &e.Weight, &e.RestSeconds, &e.DurationSeconds, &e.Notes, &e.SupersetGroup,
 		); err != nil {
 			return nil, fmt.Errorf("scanning exercise: %w", err)
 		}

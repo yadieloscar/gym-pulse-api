@@ -430,6 +430,10 @@ func validateProgramShape(goal string, workouts []model.ProgramWorkout) error {
 				return &model.ValidationError{Message: fmt.Sprintf("target_sets must be between 1 and %d", model.MaxProgramTargetSets), Field: "workouts"}
 			}
 		}
+		// Normalized in place: a group of one is saved as not grouped.
+		if err := model.NormalizeProgramSupersets(workout.Exercises); err != nil {
+			return err
+		}
 	}
 	return nil
 }

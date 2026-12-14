@@ -394,7 +394,8 @@ Response 200: `{ "programs": [Program] }`, where `Program` is:
       "source_starter_exercise_id": "<uuid|null>", "name": "Back Squat",
       "category": "legs", "modality": "strength", "exercise_order": 1,
       "target_sets": 3, "target_reps": 5, "target_weight": null,
-      "target_duration_seconds": null, "rest_seconds": 180, "notes": null
+      "target_duration_seconds": null, "rest_seconds": 180, "notes": null,
+      "superset_group": null
     }]
   }, {
     "id": "<uuid>", "kind": "sport", "name": "Long ride", "preferred_weekday": 6,
@@ -481,6 +482,36 @@ by body area.
   `program_workout_id`. Saving a program that changes only these fields
   advances the program `revision` and changes no scheduled workout's sets,
   status, or revision.
+
+Supersets and circuits (contract 1.25.0, additive): an exercise may carry
+`superset_group`, a whole number from 1 to 20 or `null`. Exercises of one
+workout that carry the same number are one group: the athlete does them in
+alternation and rests after the round. The API stores and returns the number
+and computes nothing from it; it does not tell a superset from a circuit.
+
+- The same field is on a program exercise, a saved-workout exercise
+  ("Templates"), every required set of a dated workout
+  (`ScheduledWorkout.required_sets[]`, repeated on each set of the exercise),
+  and an off-plan set log ("Logs").
+- **Every read returns the key**, `null` when the exercise is not grouped. Its
+  presence tells a client that this contract is supported; a server older than
+  1.25.0 returns no key and ignores it on write.
+- The members of a group must be **next to each other** in the workout's order
+  and number **two to six**. Members that are apart, or a seventh member, are
+  `422 VALIDATION_ERROR` (`details.field` is `workouts` for a program,
+  `exercises` for a saved workout, `required_sets` for a dated workout), as is
+  a number outside 1 to 20. A group of **one** is accepted and saved as `null`.
+- The numbers are labels, not an order, and a number means nothing outside its
+  own workout.
+- `POST` and `PUT /api/v1/programs` and `/api/v1/templates` replace the whole
+  exercise list, so an exercise sent **without the key is saved as not
+  grouped**. A client older than 1.25.0 that saves a program or a saved
+  workout therefore clears the groups in what it saves.
+- A program's groups are copied to its dated workouts when they are laid out.
+  A program edit that changes only groups re-lays the untouched dated workouts,
+  as an edit to sets does; a workout the athlete has started keeps its logged
+  sets and takes the edited groups.
+- No rest field is added. Each exercise keeps its own `rest_seconds`.
 
 Week-by-week sport targets (contract 1.24.0, additive): a `sport` unit may
 carry `week_targets`, a planned duration for named weeks, so a session can grow
@@ -894,7 +925,7 @@ Response 200:
     "exercise_category": "legs", "exercise_modality": "strength",
     "exercise_order": 1, "set_index": 1, "target_reps": 5,
     "target_weight": null, "target_duration_seconds": null,
-    "rest_seconds": 180, "notes": null, "checked": false,
+    "rest_seconds": 180, "notes": null, "superset_group": null, "checked": false,
     "performed_set_id": null, "actual_reps": null,
     "actual_weight": null, "actual_duration_seconds": null
   }],
@@ -1112,6 +1143,12 @@ Body contains optional `name` and full `required_sets`, plus `operation_key` and
 only this date snapshot. Historical or finalized workouts are immutable and
 return 409. This API does not expose a scheduled-workout delete route.
 
+Since contract 1.25.0 each set may carry `superset_group` (see "Programs",
+"Supersets and circuits"). Every set of one `exercise_order` must carry the
+same value, and the group rules apply to the exercises in `exercise_order`;
+a violation is 422 with `details.field: "required_sets"`. A set sent without
+the key is saved as not grouped.
+
 #### `PUT /api/v1/scheduled-workouts/{id}/sets/{set_id}`
 
 ```json
@@ -1180,6 +1217,8 @@ and lose `target_weight`. When some sets of the exercise were already
 performed, those stay as they are and the open sets become a new exercise
 directly after them, numbered from `set_index` 1; later exercises move one
 position down. The program, the saved workout, and other dates do not change.
+The swapped sets keep their `superset_group` (contract 1.25.0), so the
+replacement takes the same place in a superset.
 Response 200: authoritative `ScheduledWorkout`, revision increased by one.
 
 Errors: 400 for a non-positive `exercise_order`; 404 when the workout is not
@@ -1200,6 +1239,11 @@ exercises move one position up. A workout keeps at least one set: skipping the
 only remaining work answers 422 (`details.field: "exercise_order"`); skip the
 workout instead. Response 200: authoritative `ScheduledWorkout`. The other
 errors match the swap route.
+
+Since contract 1.25.0, when a skip leaves a superset with sets of only one
+exercise, those sets are returned with `superset_group: null`: an exercise
+left alone is an ordinary exercise. A skipped member that keeps performed
+sets still counts as a member. Removing a set never changes a group.
 
 A server older than 1.14.0 has neither route and answers 404 without the JSON
 error envelope; clients treat that as "not available yet".
@@ -2145,7 +2189,7 @@ Body:
   "exercises": [
     { "name": "string (1-100)", "sort_order": 1, "sets": 4, "reps": 8,
       "catalog_id": "uuid (optional)", "duration_minutes": 20, "intensity": "easy|moderate|hard",
-      "duration_seconds": 30 }
+      "duration_seconds": 30, "superset_group": "1..20 | null (optional)" }
   ],
   "warmup_routine_id": "warmup-lower | null (optional)",
   "cooldown_routine_id": "hips-hamstrings | null (optional)"
@@ -2176,6 +2220,13 @@ always return both keys, `null` when unset; a client may use their presence to
 detect contract 1.13.0. 422 `VALIDATION_ERROR` with `details.field` naming the
 field when a value is not a slug.
 
+**Supersets and circuits (contract 1.25.0, additive).** An exercise may carry
+`superset_group`; the rules are under "Programs", "Supersets and circuits",
+applied to the exercises in list order, with `details.field = "exercises"`.
+`GET /api/v1/templates/{id}`, `POST`, and `PUT` return the key on every
+exercise, `null` when not grouped, and so does the `template.exercises[]` of a
+day log. An exercise sent without the key is saved as not grouped.
+
 ### `PUT /api/v1/templates/{id}` — same body as POST.
 
 A routine key that is **absent** from the PUT body keeps the stored choice, so
@@ -2201,7 +2252,8 @@ Body:
   ],
   "set_logs": [
     { "exercise_id": "uuid", "set_index": 1, "target_reps": 8, "target_weight": 135,
-      "actual_reps": 8, "actual_weight": 135, "duration_seconds": null, "completed": true }
+      "actual_reps": 8, "actual_weight": 135, "duration_seconds": null, "completed": true,
+      "superset_group": "1..20 | null (optional)" }
   ],
   "session_notes": "string|null",
   "operation_key": "string (optional)"
@@ -2230,6 +2282,14 @@ Exercise references must belong to the authenticated user and, for a templated
 log, to that template; invalid or foreign references return 422 without writing
 any part of the log. Immutable exercise name/category/modality snapshots are
 derived server-side so released clients keep their existing payload shape.
+
+Since contract 1.25.0 a set log may carry `superset_group` (1 to 20), the
+group its exercise was done in, so a past workout still shows its groups after
+the saved workout changes. Every set of one `exercise_id` must carry the same
+value, or the answer is 422 (`details.field = "set_logs"`); a log's sets carry
+no exercise order, so adjacency and group size are not checked here. Every
+returned set log carries the key, `null` when not grouped. The value is part
+of the payload an `Idempotency-Key` replay compares.
 
 ### `GET|PUT|DELETE /api/v1/logs/{date}` — `date` is `YYYY-MM-DD`.
 
@@ -3246,7 +3306,7 @@ A read failure answers the standard JSON error with no attachment header.
     "warmup_routine_id": null, "cooldown_routine_id": null,
     "exercises": [{ "name": "Row", "sets": 3 | null, "reps": 8 | null, "weight": 60 | null,
       "rest_seconds": 90 | null, "duration_minutes": null, "duration_seconds": null,
-      "intensity": null, "notes": null }]
+      "intensity": null, "notes": null, "superset_group": 1 | null }]
   }],
   "sport_activities": [{
     "id": "uuid", "date": "YYYY-MM-DD", "sport_id": "tennis", "sport_name": "Tennis",

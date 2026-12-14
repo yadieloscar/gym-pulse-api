@@ -344,6 +344,10 @@ func (s *scheduleService) PatchWorkout(ctx context.Context, userID, workoutID uu
 	}
 	if req.RequiredSets != nil && !w.IsSport() {
 		w.RequiredSets = *req.RequiredSets
+		// Normalized in place: a group of one is saved as not grouped.
+		if err := model.NormalizeScheduledSupersets(w.RequiredSets); err != nil {
+			return nil, err
+		}
 	}
 	if err := w.Validate(); err != nil {
 		return nil, err

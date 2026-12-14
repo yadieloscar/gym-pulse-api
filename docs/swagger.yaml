@@ -340,6 +340,11 @@ definitions:
         type: integer
       sets:
         type: integer
+      superset_group:
+        description: |-
+          SupersetGroup is 1 to 20, the same on exercises next to each other that
+          are done in alternation. Absent or null means not grouped.
+        type: integer
       weight:
         type: number
     required:
@@ -425,6 +430,11 @@ definitions:
       exercise_id:
         type: string
       set_index:
+        minimum: 1
+        type: integer
+      superset_group:
+        description: SupersetGroup is 1 to 20 and the same on every set of one exercise.
+        maximum: 20
         minimum: 1
         type: integer
       target_reps:
@@ -682,6 +692,11 @@ definitions:
       sets:
         type: integer
       sort_order:
+        type: integer
+      superset_group:
+        description: |-
+          SupersetGroup joins this exercise with its neighbours that carry the
+          same number (contract 1.25.0); null means not grouped.
         type: integer
       weight:
         type: number
@@ -1135,6 +1150,8 @@ definitions:
       rest_seconds:
         type: integer
       sets:
+        type: integer
+      superset_group:
         type: integer
       weight:
         type: number
@@ -2071,6 +2088,12 @@ definitions:
         type: integer
       source_starter_exercise_id:
         type: string
+      superset_group:
+        description: |-
+          SupersetGroup joins this exercise with its neighbours that carry the
+          same number (contract 1.25.0); null means not grouped. Responses always
+          carry the key.
+        type: integer
       target_duration_seconds:
         type: integer
       target_reps:
@@ -2595,6 +2618,11 @@ definitions:
         type: integer
       set_index:
         type: integer
+      superset_group:
+        description: |-
+          SupersetGroup is the exercise's group, repeated on each of its sets
+          (contract 1.25.0); null means not grouped.
+        type: integer
       target_duration_seconds:
         type: integer
       target_reps:
@@ -2703,6 +2731,11 @@ definitions:
         type: string
       set_index:
         minimum: 1
+        type: integer
+      superset_group:
+        description: |-
+          SupersetGroup is the group the exercise was done in (contract 1.25.0);
+          null means not grouped.
         type: integer
       target_reps:
         type: integer

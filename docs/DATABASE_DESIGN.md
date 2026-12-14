@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **47 tables and 501 supported columns**. For the Supabase-managed
+The current inventory contains **47 tables and 505 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -361,7 +361,7 @@ fails unless all 34 are present.
 **Mutation model**: Updating a template replaces all child exercise rows in one transaction. Past
 scheduled/performed snapshots do not change.
 
-**Migration sources**: `001_create_workout_templates`, `049_timed_exercises_and_workout_routines`.
+**Migration sources**: `001_create_workout_templates`, `049_timed_exercises_and_workout_routines`, `060_superset_groups`.
 
 ### Table: `public.exercises`
 
@@ -382,11 +382,15 @@ scheduled/performed snapshots do not change.
 | `duration_minutes` | `integer` | nullable | Cardio duration target | Health |
 | `intensity` | `text` | nullable | Cardio intensity | Health |
 | `duration_seconds` | `integer` | nullable | Seconds per set of a hold or stretch | Health |
+| `superset_group` | `smallint` | nullable | Superset or circuit the exercise is done in; `NULL` when not grouped | Health |
 
 **Current constraints and indexes**
 
 - Primary key: `id`.
 - Check `exercises_duration_seconds_check`: `NULL` or 1–3600 (049).
+- Check `exercises_superset_group_check`: `NULL` or 1–20 (060); `program_exercises`,
+  `scheduled_sets`, and `set_logs` carry the same check under their own names. That a group's
+  members are adjacent and number two to six is service-validated.
 - FK `template_id → workout_templates(id) ON DELETE CASCADE`.
 - FK `catalog_id → exercise_catalog(id) ON DELETE SET NULL`.
 - Check: `intensity IN ('easy', 'moderate', 'hard')`.
@@ -482,6 +486,7 @@ goal-based workout session.
 | `exercise_modality` | `text` | not null | Immutable strength/cardio snapshot | Health |
 | `operation_key` | `text` | nullable | Client retry identity | Operational |
 | `revision` | `bigint` | not null; `1` | Per-set optimistic revision | Operational |
+| `superset_group` | `smallint` | nullable | Group the set's exercise was done in (legacy day-log sets); `NULL` when not grouped | Health |
 
 **Current constraints and indexes**
 
@@ -733,6 +738,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `target_duration_seconds` | `integer` | nullable | Duration target | Health |
 | `rest_seconds` | `integer` | nullable | Rest target | Health |
 | `notes` | `text` | nullable | User prescription notes | Health |
+| `superset_group` | `smallint` | nullable | Superset or circuit the exercise is done in; `NULL` when not grouped | Health |
 
 **Current constraints and indexes**
 
@@ -817,6 +823,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `rest_seconds` | `integer` | nullable | Rest target | Health |
 | `notes` | `text` | nullable | Dated prescription notes | Health |
 | `created_at` | `timestamptz` | not null; `now()` | Snapshot creation instant | Private |
+| `superset_group` | `smallint` | nullable | Group of the set's exercise, repeated on each of its sets; `NULL` when not grouped | Health |
 
 **Current constraints and indexes**
 

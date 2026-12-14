@@ -218,6 +218,15 @@ func (r *trainingMutationDAO) SkipScheduledExercise(ctx context.Context, userID,
 			return nil, false, err
 		}
 	}
+	// An exercise left alone in its superset is an ordinary exercise again.
+	if _, err := tx.Exec(ctx, `
+		UPDATE scheduled_sets SET superset_group=NULL
+		WHERE scheduled_workout_id=$1 AND superset_group IN (
+			SELECT superset_group FROM scheduled_sets
+			WHERE scheduled_workout_id=$1 AND superset_group IS NOT NULL
+			GROUP BY superset_group HAVING count(DISTINCT exercise_order) < 2)`, workoutID); err != nil {
+		return nil, false, fmt.Errorf("clearing a superset of one: %w", err)
+	}
 	result, err := finishExerciseChange(ctx, tx, userID, workoutID, record)
 	return result, false, err
 }

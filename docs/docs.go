@@ -5861,6 +5861,10 @@ const docTemplate = `{
                 "sets": {
                     "type": "integer"
                 },
+                "superset_group": {
+                    "description": "SupersetGroup is 1 to 20, the same on exercises next to each other that\nare done in alternation. Absent or null means not grouped.",
+                    "type": "integer"
+                },
                 "weight": {
                     "type": "number"
                 }
@@ -5984,6 +5988,12 @@ const docTemplate = `{
                 },
                 "set_index": {
                     "type": "integer",
+                    "minimum": 1
+                },
+                "superset_group": {
+                    "description": "SupersetGroup is 1 to 20 and the same on every set of one exercise.",
+                    "type": "integer",
+                    "maximum": 20,
                     "minimum": 1
                 },
                 "target_reps": {
@@ -6358,6 +6368,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "sort_order": {
+                    "type": "integer"
+                },
+                "superset_group": {
+                    "description": "SupersetGroup joins this exercise with its neighbours that carry the\nsame number (contract 1.25.0); null means not grouped.",
                     "type": "integer"
                 },
                 "weight": {
@@ -7047,6 +7061,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "sets": {
+                    "type": "integer"
+                },
+                "superset_group": {
                     "type": "integer"
                 },
                 "weight": {
@@ -8431,6 +8448,10 @@ const docTemplate = `{
                 "source_starter_exercise_id": {
                     "type": "string"
                 },
+                "superset_group": {
+                    "description": "SupersetGroup joins this exercise with its neighbours that carry the\nsame number (contract 1.25.0); null means not grouped. Responses always\ncarry the key.",
+                    "type": "integer"
+                },
                 "target_duration_seconds": {
                     "type": "integer"
                 },
@@ -9204,6 +9225,10 @@ const docTemplate = `{
                 "set_index": {
                     "type": "integer"
                 },
+                "superset_group": {
+                    "description": "SupersetGroup is the exercise's group, repeated on each of its sets\n(contract 1.25.0); null means not grouped.",
+                    "type": "integer"
+                },
                 "target_duration_seconds": {
                     "type": "integer"
                 },
@@ -9362,6 +9387,10 @@ const docTemplate = `{
                 "set_index": {
                     "type": "integer",
                     "minimum": 1
+                },
+                "superset_group": {
+                    "description": "SupersetGroup is the group the exercise was done in (contract 1.25.0);\nnull means not grouped.",
+                    "type": "integer"
                 },
                 "target_reps": {
                     "type": "integer"

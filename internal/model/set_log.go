@@ -26,6 +26,9 @@ type SetLog struct {
 	ActualWeight     *float64   `json:"actual_weight,omitempty"`
 	DurationSeconds  *int       `json:"duration_seconds,omitempty"`
 	Completed        bool       `json:"completed"`
+	// SupersetGroup is the group the exercise was done in (contract 1.25.0);
+	// null means not grouped.
+	SupersetGroup *int `json:"superset_group"`
 }
 
 // CreateSetLogRequest is a single set in a create/update day-log request. A
@@ -39,6 +42,8 @@ type CreateSetLogRequest struct {
 	ActualWeight    *float64  `json:"actual_weight,omitempty"`
 	DurationSeconds *int      `json:"duration_seconds,omitempty"`
 	Completed       bool      `json:"completed"`
+	// SupersetGroup is 1 to 20 and the same on every set of one exercise.
+	SupersetGroup *int `json:"superset_group,omitempty" validate:"omitempty,min=1,max=20"`
 }
 
 // ExerciseHistory is the most recent completed sets for one exercise, used to

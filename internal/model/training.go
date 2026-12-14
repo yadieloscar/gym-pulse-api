@@ -328,6 +328,10 @@ type ProgramExercise struct {
 	TargetDurationSeconds   *int       `json:"target_duration_seconds,omitempty"`
 	RestSeconds             *int       `json:"rest_seconds,omitempty"`
 	Notes                   *string    `json:"notes,omitempty"`
+	// SupersetGroup joins this exercise with its neighbours that carry the
+	// same number (contract 1.25.0); null means not grouped. Responses always
+	// carry the key.
+	SupersetGroup *int `json:"superset_group"`
 }
 
 type CreateProgramRequest struct {
@@ -454,6 +458,7 @@ func ProgramFromLegacyWeeklyPlan(primaryGoal string, assignments []LegacyWeeklyA
 				TargetDurationSeconds: durationSeconds,
 				RestSeconds:           legacy.RestSeconds,
 				Notes:                 legacy.Notes,
+				SupersetGroup:         legacy.SupersetGroup,
 			})
 		}
 		program.Workouts = append(program.Workouts, workout)
@@ -549,6 +554,9 @@ type ScheduledSet struct {
 	TargetDurationSeconds *int       `json:"target_duration_seconds,omitempty"`
 	RestSeconds           *int       `json:"rest_seconds,omitempty"`
 	Notes                 *string    `json:"notes,omitempty"`
+	// SupersetGroup is the exercise's group, repeated on each of its sets
+	// (contract 1.25.0); null means not grouped.
+	SupersetGroup         *int       `json:"superset_group"`
 	Checked               bool       `json:"checked"`
 	PerformedSetID        *uuid.UUID `json:"performed_set_id,omitempty"`
 	ActualReps            *int       `json:"actual_reps"`

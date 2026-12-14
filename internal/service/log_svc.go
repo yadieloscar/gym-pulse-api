@@ -432,6 +432,18 @@ func (s *logService) validateSetLogs(reqs []model.CreateSetLogRequest) error {
 			return &model.ValidationError{Message: "a completed set must record actual_reps or duration_seconds", Field: "set_logs"}
 		}
 	}
+	// A group belongs to the exercise, so its sets cannot disagree.
+	groups := map[uuid.UUID]*int{}
+	for _, sl := range reqs {
+		group, seen := groups[sl.ExerciseID]
+		if !seen {
+			groups[sl.ExerciseID] = sl.SupersetGroup
+			continue
+		}
+		if (group == nil) != (sl.SupersetGroup == nil) || (group != nil && *group != *sl.SupersetGroup) {
+			return &model.ValidationError{Message: "every set of an exercise must carry the same superset_group", Field: "set_logs"}
+		}
+	}
 	return nil
 }
 
@@ -450,6 +462,7 @@ func toSetLogs(reqs []model.CreateSetLogRequest) []model.SetLog {
 			ActualWeight:    r.ActualWeight,
 			DurationSeconds: r.DurationSeconds,
 			Completed:       r.Completed,
+			SupersetGroup:   r.SupersetGroup,
 		}
 	}
 	return sets
