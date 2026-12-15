@@ -145,6 +145,10 @@ type ExportSportActivity struct {
 	AvgHeartRateBPM *int      `json:"avg_heart_rate_bpm"`
 	Source          string    `json:"source"`
 	Notes           *string   `json:"notes"`
+	// StartedAt is when the sport began, when known.
+	StartedAt *time.Time `json:"started_at"`
+	// HealthSessionIDs are the Apple Health sessions attached to this log.
+	HealthSessionIDs []string `json:"health_session_ids"`
 }
 
 // ExportBodyWeight is one body-weight measurement in the unit it was entered.

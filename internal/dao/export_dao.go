@@ -307,9 +307,11 @@ func readExportTemplates(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *
 func readExportSportActivities(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *model.DataExport) error {
 	rows, err := tx.Query(ctx, `
 		SELECT id, date::text, sport_id, sport_name, duration_minutes, perceived_effort, setting,
-		       distance_meters, energy_kcal, avg_heart_rate_bpm, source, notes
+		       distance_meters, energy_kcal, avg_heart_rate_bpm, source, notes, started_at,
+		       ARRAY(SELECT hs.external_id FROM sport_activity_health_sessions hs
+		             WHERE hs.sport_activity_id = sport_activities.id ORDER BY hs.external_id)
 		FROM sport_activities
-		WHERE user_id=$1
+		WHERE user_id=$1 AND NOT `+attachedImportSQL+`
 		ORDER BY date, created_at, id`, userID)
 	if err != nil {
 		return fmt.Errorf("querying export sport activities: %w", err)
@@ -317,7 +319,7 @@ func readExportSportActivities(ctx context.Context, tx pgx.Tx, userID uuid.UUID,
 	activities, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.ExportSportActivity, error) {
 		var a model.ExportSportActivity
 		err := row.Scan(&a.ID, &a.Date, &a.SportID, &a.SportName, &a.DurationMinutes, &a.PerceivedEffort, &a.Setting,
-			&a.DistanceMeters, &a.EnergyKcal, &a.AvgHeartRateBPM, &a.Source, &a.Notes)
+			&a.DistanceMeters, &a.EnergyKcal, &a.AvgHeartRateBPM, &a.Source, &a.Notes, &a.StartedAt, &a.HealthSessionIDs)
 		return a, err
 	})
 	if err != nil {

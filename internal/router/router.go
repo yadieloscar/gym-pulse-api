@@ -151,6 +151,8 @@ func New(
 					r.Get("/{id}", sportActivityHandler.Get)
 					r.Post("/{id}/link", sportActivityHandler.Link)
 					r.Post("/{id}/unlink", sportActivityHandler.Unlink)
+					r.Put("/{id}/health-sessions", sportActivityHandler.SetHealthSessions)
+					r.Delete("/{id}", sportActivityHandler.Delete)
 				})
 				r.Route("/mobility-sessions", func(r chi.Router) {
 					r.Get("/", mobilitySessionHandler.List)

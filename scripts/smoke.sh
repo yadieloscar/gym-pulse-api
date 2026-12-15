@@ -19,6 +19,7 @@
 #  12. a wrong link is repaired by unlink and link-existing (contract 1.3.0)
 #  13. nutrition target and days: save, replay, conflicts, Health precedence, clear, ranges
 #  14. mobility sessions replay, conflict, delete, and never move stats or participation (contract 1.4.0)
+#  17. a log takes an Apple Health session, stands for its import, and is deleted (contract 1.26.0)
 #  16. a second user gets 404 or a refusal on the first user's resources, which stay
 #      unchanged (needs OTHER_USER_ID seeded in auth.users)
 #  15. knee kit days: create, replay, conflicts, full replacement, range, export, and never move
@@ -920,6 +921,31 @@ if [ "$sport_program_status" = "201" ] && [ "$sport_unit_ok" = "yes" ] && [ "$sp
   fi
 else
   bad "sport unit program acceptance failed (create=$sport_program_status units=$sport_unit_ok distance-on-volleyball=$sport_bad_status)" "$(echo "$sport_program_body $sport_bad_body" | head -c 320)"
+fi
+
+# ---------- 13e2. log a sport from an Apple Health session ----------
+step "13e2. Sport from Health: import 201, log with it 201 hides the import, re-import 200 is the log, taken 409, detach 200, delete 204 then 404"
+hs_day=$(python3 -c "from datetime import datetime,timezone,timedelta; print((datetime.now(timezone.utc).date()-timedelta(days=40)).isoformat())")
+hs_call() { # method path key body
+  curl -s -o /tmp/smoke.body -w "%{http_code}" -X "$1" "$API/api/v1/sport-activities$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" ${4:+-d "$4"}
+}
+hs_import="{\"date\":\"$hs_day\",\"sport_id\":\"volleyball\",\"sport_name\":\"Volleyball\",\"duration_minutes\":92,\"source\":\"apple_health\",\"external_id\":\"smoke-hk-1\",\"operation_key\":\"hk:smoke-hk-1\"}"
+hs_sessions='[{"source":"apple_health","external_id":"smoke-hk-1"}]'
+hs_log() { echo "{\"date\":\"$hs_day\",\"sport_id\":\"volleyball\",\"sport_name\":\"Volleyball\",\"duration_minutes\":92,\"started_at\":\"${hs_day}T18:30:00Z\",\"health_sessions\":$hs_sessions,\"operation_key\":\"$1\"}"; }
+hs_import_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_import_body=$(cat /tmp/smoke.body)
+hs_log_status=$(hs_call POST "" "smoke-hs-1" "$(hs_log smoke-hs-1)"); hs_log_body=$(cat /tmp/smoke.body)
+hs_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$hs_log_body" 2>/dev/null || true)
+hs_again_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_again_body=$(cat /tmp/smoke.body)
+hs_taken_status=$(hs_call POST "" "smoke-hs-2" "$(hs_log smoke-hs-2)"); hs_taken_body=$(cat /tmp/smoke.body)
+hs_list_status=$(hs_call GET "?from=$hs_day&to=$hs_day" "unused"); hs_list_body=$(cat /tmp/smoke.body)
+hs_detach_status=$(hs_call PUT "/$hs_id/health-sessions" "unused" '{"health_sessions":[]}'); hs_detach_body=$(cat /tmp/smoke.body)
+hs_delete_status=$(hs_call DELETE "/$hs_id" "unused")
+hs_gone_status=$(hs_call DELETE "/$hs_id" "unused")
+if [ "$hs_import_status/$hs_log_status/$hs_again_status/$hs_taken_status/$hs_list_status/$hs_detach_status/$hs_delete_status/$hs_gone_status" = "201/201/200/409/200/200/204/404" ] && \
+  python3 -c "import json,sys; i,l,a,t,r,d=[json.loads(x) for x in sys.argv[1:]]; assert i['health_sessions']==[] and l['health_sessions']==json.loads('$hs_sessions') and l['started_at']=='${hs_day}T18:30:00Z' and a['id']==l['id']; assert t['code']=='HEALTH_SESSION_CONFLICT' and t['details']['reason']=='session_attached' and t['resource']['id']==l['id']; assert [x['id'] for x in r]==[l['id']] and d['health_sessions']==[]" "$hs_import_body" "$hs_log_body" "$hs_again_body" "$hs_taken_body" "$hs_list_body" "$hs_detach_body" 2>/dev/null; then
+  ok "a log took an Apple Health session, stood for its import, and was deleted"
+else
+  bad "sport from Health failed (import=$hs_import_status log=$hs_log_status again=$hs_again_status taken=$hs_taken_status list=$hs_list_status detach=$hs_detach_status delete=$hs_delete_status gone=$hs_gone_status)" "$(echo "$hs_log_body $hs_taken_body $hs_list_body" | head -c 320)"
 fi
 
 # ---------- 13f. nutrition days and target ----------

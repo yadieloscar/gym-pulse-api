@@ -77,6 +77,28 @@ type SportSessionConflictError struct {
 
 func (e *SportSessionConflictError) Error() string { return e.Message }
 
+// The reasons a health session or an imported activity refuses a change.
+const (
+	// HealthSessionAttached means another log already has the session.
+	HealthSessionAttached = "session_attached"
+	// HealthSessionCounted means the session's import completed a planned session.
+	HealthSessionCounted = "session_counted"
+	// HealthActivityImported means the activity is an import, not a log.
+	HealthActivityImported = "activity_imported"
+)
+
+// HealthSessionConflictError reports a health session that cannot be attached
+// or an import that cannot be changed as a log (409 HEALTH_SESSION_CONFLICT).
+// Authoritative is the log that has the session, the planned session its import
+// completed, or the imported activity.
+type HealthSessionConflictError struct {
+	Message       string
+	Reason        string
+	Authoritative any
+}
+
+func (e *HealthSessionConflictError) Error() string { return e.Message }
+
 // ThemeColors is the four colours an athlete picks for one appearance. Each is
 // "#RRGGBB"; the app derives every other colour from them.
 type ThemeColors struct {

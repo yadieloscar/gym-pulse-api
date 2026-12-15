@@ -20,6 +20,9 @@ type sportHandlerService struct {
 	outcome    model.SportActivityCreateOutcome
 	linkReq    *model.LinkSportActivityRequest
 	unlinkReq  *model.UnlinkSportActivityRequest
+
+	sessionsReq *model.SetHealthSessionsRequest
+	deletedID   uuid.UUID
 }
 
 func (s *sportHandlerService) List(context.Context, uuid.UUID, string, string) ([]model.SportActivity, error) {
@@ -53,6 +56,93 @@ func (s *sportHandlerService) Unlink(_ context.Context, _ uuid.UUID, id uuid.UUI
 		return nil, s.err
 	}
 	return &model.SportSessionLinkResult{SportActivity: model.SportActivity{ID: id}, ScheduledWorkout: model.ScheduledWorkout{Kind: model.UnitKindSport, Status: model.WorkoutStatusPlanned}}, nil
+}
+
+func (s *sportHandlerService) SetHealthSessions(_ context.Context, _ uuid.UUID, id uuid.UUID, req model.SetHealthSessionsRequest) (*model.SportActivity, error) {
+	s.sessionsReq = &req
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &model.SportActivity{ID: id, Source: model.ActivitySourceManual, HealthSessions: req.HealthSessions}, nil
+}
+
+func (s *sportHandlerService) Delete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	s.deletedID = id
+	return s.err
+}
+
+func TestSportActivityHandlerHealthSessions(t *testing.T) {
+	id := uuid.New()
+	params := map[string]string{"id": id.String()}
+	body := map[string]any{"health_sessions": []map[string]string{{"source": "apple_health", "external_id": "hk-1"}}}
+
+	t.Run("set", func(t *testing.T) {
+		svc := &sportHandlerService{}
+		response := httptest.NewRecorder()
+		NewSportActivityHandler(svc).SetHealthSessions(response, guidedHandlerRequest(t, http.MethodPut, "/", body, uuid.New(), "", params))
+		if response.Code != http.StatusOK || svc.sessionsReq == nil || len(svc.sessionsReq.HealthSessions) != 1 {
+			t.Fatalf("status=%d body=%s request=%+v", response.Code, response.Body.String(), svc.sessionsReq)
+		}
+		if !strings.Contains(response.Body.String(), `"health_sessions":[{"source":"apple_health","external_id":"hk-1"}]`) {
+			t.Errorf("body=%s must carry the attached session", response.Body.String())
+		}
+	})
+	t.Run("delete", func(t *testing.T) {
+		svc := &sportHandlerService{}
+		response := httptest.NewRecorder()
+		NewSportActivityHandler(svc).Delete(response, guidedHandlerRequest(t, http.MethodDelete, "/", nil, uuid.New(), "", params))
+		if response.Code != http.StatusNoContent || response.Body.Len() != 0 || svc.deletedID != id {
+			t.Fatalf("status=%d body=%s deleted=%v", response.Code, response.Body.String(), svc.deletedID)
+		}
+	})
+	t.Run("conflict names its reason and the log", func(t *testing.T) {
+		log := &model.SportActivity{ID: uuid.New(), Source: model.ActivitySourceManual}
+		svc := &sportHandlerService{err: &model.HealthSessionConflictError{Message: "taken", Reason: model.HealthSessionAttached, Authoritative: log}}
+		for name, call := range map[string]http.HandlerFunc{
+			"set": NewSportActivityHandler(svc).SetHealthSessions, "delete": NewSportActivityHandler(svc).Delete,
+		} {
+			response := httptest.NewRecorder()
+			call(response, guidedHandlerRequest(t, http.MethodPut, "/", body, uuid.New(), "", params))
+			var got struct {
+				Code     string              `json:"code"`
+				Details  map[string]string   `json:"details"`
+				Resource model.SportActivity `json:"resource"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if response.Code != http.StatusConflict || got.Code != "HEALTH_SESSION_CONFLICT" || got.Details["reason"] != "session_attached" || got.Resource.ID != log.ID {
+				t.Errorf("%s: status=%d body=%s", name, response.Code, response.Body.String())
+			}
+		}
+	})
+	t.Run("bad input", func(t *testing.T) {
+		h := NewSportActivityHandler(&sportHandlerService{})
+		for name, call := range map[string]http.HandlerFunc{"set": h.SetHealthSessions, "delete": h.Delete} {
+			response := httptest.NewRecorder()
+			call(response, guidedHandlerRequest(t, http.MethodPut, "/", body, uuid.New(), "", map[string]string{"id": "nope"}))
+			if response.Code < 400 || response.Code >= 500 {
+				t.Errorf("%s with a malformed id: status=%d", name, response.Code)
+			}
+		}
+		response := httptest.NewRecorder()
+		h.SetHealthSessions(response, guidedHandlerRequest(t, http.MethodPut, "/", map[string]any{"health_sessions": "watch"}, uuid.New(), "", params))
+		if response.Code < 400 || response.Code >= 500 {
+			t.Errorf("wrong type: status=%d", response.Code)
+		}
+	})
+}
+
+// TestSportActivityAlwaysCarriesHealthSessions: the key is how a client knows
+// the server supports attaching sessions.
+func TestSportActivityAlwaysCarriesHealthSessions(t *testing.T) {
+	body, err := json.Marshal(model.SportActivity{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"health_sessions":[]`) || strings.Contains(string(body), "started_at") {
+		t.Errorf("body=%s want an empty health_sessions list and no started_at", body)
+	}
 }
 
 func TestSportActivityHandlerSuccess(t *testing.T) {

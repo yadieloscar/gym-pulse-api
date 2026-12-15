@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,20 @@ const sportActivityLockNamespace = "sport-activity:"
 
 const sportActivityColumns = `id, to_char(date, 'YYYY-MM-DD'), sport_id, sport_name,
 		       duration_minutes, notes, source, external_id, distance_meters,
-		       energy_kcal, avg_heart_rate_bpm, perceived_effort, setting, scheduled_workout_id, created_at, updated_at`
+		       energy_kcal, avg_heart_rate_bpm, perceived_effort, setting, scheduled_workout_id, started_at,
+		       COALESCE((
+		         SELECT json_agg(json_build_object('source', hs.source, 'external_id', hs.external_id) ORDER BY hs.external_id)
+		         FROM sport_activity_health_sessions hs WHERE hs.sport_activity_id = sport_activities.id), '[]'::json),
+		       created_at, updated_at`
+
+// attachedImportSQL matches an import whose session is attached to a log. The
+// log stands for it, so lists and exports leave the import out. It needs no
+// place in uncreditedActivitySQL: an attached import is never linked to a
+// planned session, so it already earns nothing.
+const attachedImportSQL = `(source <> 'manual' AND EXISTS (
+		  SELECT 1 FROM sport_activity_health_sessions hs
+		  WHERE hs.user_id = sport_activities.user_id AND hs.source = sport_activities.source
+		    AND hs.external_id = sport_activities.external_id))`
 
 // uncreditedActivitySQL matches a sport activity that earns no training day,
 // weekly count, or participation while it is not linked to a planned sport
@@ -67,6 +81,13 @@ type SportActivityDAO interface {
 	// Unlink clears the activity's session link; the session returns to planned
 	// on or after localToday and to missed before it.
 	Unlink(ctx context.Context, userID, activityID uuid.UUID, req model.UnlinkSportActivityRequest, localToday, timezone, requestHash string) (result *model.SportSessionLinkResult, replayed bool, err error)
+	// SetHealthSessions makes sessions the whole list attached to a manual
+	// activity. It is idempotent and the last write wins.
+	SetHealthSessions(ctx context.Context, userID, activityID uuid.UUID, sessions []model.HealthSession) (*model.SportActivity, error)
+	// Delete removes a manual activity, reopens the planned session it
+	// completed as Unlink does, and drops its date's credit when nothing else
+	// earns it.
+	Delete(ctx context.Context, userID, activityID uuid.UUID, localToday, timezone string) error
 }
 
 type sportActivityDAO struct{ pool *pgxpool.Pool }
@@ -79,7 +100,7 @@ func (r *sportActivityDAO) List(ctx context.Context, userID uuid.UUID, from, to 
 	rows, err := r.pool.Query(ctx, `
 		SELECT `+sportActivityColumns+`
 		FROM sport_activities
-		WHERE user_id=$1 AND date BETWEEN $2 AND $3
+		WHERE user_id=$1 AND date BETWEEN $2 AND $3 AND NOT `+attachedImportSQL+`
 		ORDER BY date DESC, created_at DESC, id DESC`, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("querying sport activities: %w", err)
@@ -129,6 +150,19 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 	if err := lockUserDomain(ctx, tx, sportActivityLockNamespace, userID); err != nil {
 		return nil, model.SportActivityCreated, err
 	}
+	// An import of a session the athlete already attached to a log answers with
+	// that log and writes nothing. This comes before the ledger so a retried
+	// import does not answer with the entry the log replaced.
+	if activity.ExternalID != nil {
+		log, attached, err := activityWithHealthSession(ctx, tx, userID, model.HealthSession{Source: activity.Source, ExternalID: *activity.ExternalID})
+		if err != nil {
+			return nil, model.SportActivityCreated, err
+		}
+		if attached {
+			return log, model.SportActivityExisting, nil
+		}
+	}
+
 	var replay model.SportActivity
 	if found, err := findIdempotency(ctx, tx, userID, "sport-activities/create", operationKey, requestHash, &replay); err != nil {
 		return nil, model.SportActivityCreated, err
@@ -152,6 +186,12 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 		}
 	}
 
+	for _, session := range activity.HealthSessions {
+		if err := checkHealthSessionFree(ctx, tx, userID, uuid.Nil, session); err != nil {
+			return nil, model.SportActivityCreated, err
+		}
+	}
+
 	// An explicit scheduled_workout_id records the activity against an owned
 	// open sport session; an import without one fulfils the earliest open
 	// session for the same sport and date, if any.
@@ -167,15 +207,18 @@ func (r *sportActivityDAO) Create(ctx context.Context, userID uuid.UUID, activit
 		INSERT INTO sport_activities (
 			id, user_id, date, sport_id, sport_name, duration_minutes, notes,
 			source, external_id, distance_meters, energy_kcal, avg_heart_rate_bpm,
-			scheduled_workout_id, perceived_effort, setting)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			scheduled_workout_id, perceived_effort, setting, started_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		RETURNING created_at, updated_at`, activity.ID, userID, activity.Date,
 		activity.SportID, activity.SportName, activity.DurationMinutes, activity.Notes,
 		activity.Source, activity.ExternalID, activity.DistanceMeters, activity.EnergyKcal, activity.AvgHeartRateBPM,
-		activity.ScheduledWorkoutID, activity.PerceivedEffort, activity.Setting,
+		activity.ScheduledWorkoutID, activity.PerceivedEffort, activity.Setting, activity.StartedAt,
 	).Scan(&activity.CreatedAt, &activity.UpdatedAt)
 	if err != nil {
 		return nil, model.SportActivityCreated, fmt.Errorf("inserting sport activity: %w", err)
+	}
+	if err := attachHealthSessions(ctx, tx, userID, activity.ID, activity.HealthSessions); err != nil {
+		return nil, model.SportActivityCreated, err
 	}
 
 	if linked {
@@ -215,7 +258,153 @@ func scanSportActivity(row rowScanner, activity *model.SportActivity) error {
 	return row.Scan(&activity.ID, &activity.Date, &activity.SportID, &activity.SportName,
 		&activity.DurationMinutes, &activity.Notes, &activity.Source, &activity.ExternalID,
 		&activity.DistanceMeters, &activity.EnergyKcal, &activity.AvgHeartRateBPM,
-		&activity.PerceivedEffort, &activity.Setting, &activity.ScheduledWorkoutID, &activity.CreatedAt, &activity.UpdatedAt)
+		&activity.PerceivedEffort, &activity.Setting, &activity.ScheduledWorkoutID,
+		&activity.StartedAt, &activity.HealthSessions, &activity.CreatedAt, &activity.UpdatedAt)
+}
+
+// activityWithHealthSession returns the athlete's log that has the session. The
+// boolean is false when no log has it.
+func activityWithHealthSession(ctx context.Context, tx pgx.Tx, userID uuid.UUID, session model.HealthSession) (*model.SportActivity, bool, error) {
+	activity := &model.SportActivity{}
+	err := scanSportActivity(tx.QueryRow(ctx, `
+		SELECT `+sportActivityColumns+`
+		FROM sport_activities
+		WHERE user_id=$1 AND id = (
+		  SELECT sport_activity_id FROM sport_activity_health_sessions
+		  WHERE user_id=$1 AND source=$2 AND external_id=$3)`, userID, session.Source, session.ExternalID), activity)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("querying the log of a health session: %w", err)
+	}
+	return activity, true, nil
+}
+
+// checkHealthSessionFree refuses a session that another log has, or whose
+// import already completed a planned session and so already counts.
+func checkHealthSessionFree(ctx context.Context, tx pgx.Tx, userID, activityID uuid.UUID, session model.HealthSession) error {
+	log, attached, err := activityWithHealthSession(ctx, tx, userID, session)
+	if err != nil {
+		return err
+	}
+	if attached && log.ID != activityID {
+		return &model.HealthSessionConflictError{Message: "health session is already attached to another activity", Reason: model.HealthSessionAttached, Authoritative: log}
+	}
+	var scheduledID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT scheduled_workout_id FROM sport_activities
+		WHERE user_id=$1 AND source=$2 AND external_id=$3 AND scheduled_workout_id IS NOT NULL`,
+		userID, session.Source, session.ExternalID).Scan(&scheduledID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("querying the import of a health session: %w", err)
+	}
+	planned, err := loadScheduledWorkout(ctx, tx, userID, scheduledID)
+	if err != nil {
+		return err
+	}
+	return &model.HealthSessionConflictError{Message: "health session already completed a planned session", Reason: model.HealthSessionCounted, Authoritative: planned}
+}
+
+// attachHealthSessions records the sessions as the activity's. The caller holds
+// the sport-activity lock and has checked that each one is free.
+func attachHealthSessions(ctx context.Context, tx pgx.Tx, userID, activityID uuid.UUID, sessions []model.HealthSession) error {
+	for _, session := range sessions {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sport_activity_health_sessions (user_id, source, external_id, sport_activity_id)
+			VALUES ($1,$2,$3,$4)`, userID, session.Source, session.ExternalID, activityID); err != nil {
+			return fmt.Errorf("attaching health session: %w", err)
+		}
+	}
+	return nil
+}
+
+func (r *sportActivityDAO) SetHealthSessions(ctx context.Context, userID, activityID uuid.UUID, sessions []model.HealthSession) (*model.SportActivity, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("beginning health session change: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lockUserDomain(ctx, tx, sportActivityLockNamespace, userID); err != nil {
+		return nil, err
+	}
+	activity, err := lockOwnedActivity(ctx, tx, userID, activityID)
+	if err != nil {
+		return nil, err
+	}
+	if activity.Source != model.ActivitySourceManual {
+		return nil, importedActivityConflict(activity)
+	}
+	if slices.Equal(activity.HealthSessions, sessions) {
+		return activity, nil
+	}
+	for _, session := range sessions {
+		if err := checkHealthSessionFree(ctx, tx, userID, activityID, session); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sport_activity_health_sessions WHERE user_id=$1 AND sport_activity_id=$2`, userID, activityID); err != nil {
+		return nil, fmt.Errorf("detaching health sessions: %w", err)
+	}
+	if err := attachHealthSessions(ctx, tx, userID, activityID, sessions); err != nil {
+		return nil, err
+	}
+	updated := &model.SportActivity{}
+	if err := scanSportActivity(tx.QueryRow(ctx, `
+		UPDATE sport_activities SET updated_at=now() WHERE id=$1 AND user_id=$2
+		RETURNING `+sportActivityColumns, activityID, userID), updated); err != nil {
+		return nil, fmt.Errorf("reloading sport activity: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("committing health session change: %w", err)
+	}
+	return updated, nil
+}
+
+func importedActivityConflict(activity *model.SportActivity) error {
+	return &model.HealthSessionConflictError{Message: "an imported activity cannot be changed as a log", Reason: model.HealthActivityImported, Authoritative: activity}
+}
+
+func (r *sportActivityDAO) Delete(ctx context.Context, userID, activityID uuid.UUID, localToday, timezone string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning sport activity delete: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lockUserDomain(ctx, tx, scheduleLockNamespace, userID); err != nil {
+		return err
+	}
+	if err := lockUserDomain(ctx, tx, sportActivityLockNamespace, userID); err != nil {
+		return err
+	}
+	activity, err := lockOwnedActivity(ctx, tx, userID, activityID)
+	if err != nil {
+		return err
+	}
+	if activity.Source != model.ActivitySourceManual {
+		return importedActivityConflict(activity)
+	}
+	// Deleting the row detaches its health sessions (ON DELETE CASCADE).
+	if _, err := tx.Exec(ctx, `DELETE FROM sport_activities WHERE id=$1 AND user_id=$2`, activityID, userID); err != nil {
+		return fmt.Errorf("deleting sport activity: %w", err)
+	}
+	if activity.ScheduledWorkoutID != nil {
+		if err := reopenSportSession(ctx, tx, userID, *activity.ScheduledWorkoutID, localToday, timezone); err != nil {
+			return err
+		}
+	}
+	if !isUncreditedActivity(activity) {
+		if err := dropUnearnedSportCredit(ctx, tx, userID, activity.Date); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("committing sport activity delete: %w", err)
+	}
+	return nil
 }
 
 // dropUnearnedSportCredit removes a date's participation when nothing on it
@@ -256,6 +445,35 @@ func completeSportSession(ctx context.Context, tx pgx.Tx, userID, sessionID uuid
 		       resolution=NULL, resolved_at=NULL, revision=revision+1, updated_at=now()
 		WHERE id=$1 AND user_id=$2`, sessionID, userID); err != nil {
 		return fmt.Errorf("completing scheduled sport session: %w", err)
+	}
+	return nil
+}
+
+// reopenSportSession returns a session that lost its activity to planned on or
+// after localToday, or to missed before it, where it stays finalized and its
+// date counts as a missed opportunity.
+func reopenSportSession(ctx context.Context, tx pgx.Tx, userID, sessionID uuid.UUID, localToday, timezone string) error {
+	var status, date string
+	if err := tx.QueryRow(ctx, `
+		UPDATE scheduled_workouts SET
+		       status=CASE WHEN date >= $3::date THEN 'planned' ELSE 'missed' END,
+		       finalized_at=CASE WHEN date >= $3::date THEN NULL ELSE COALESCE(finalized_at, now()) END,
+		       resolution=NULL, resolved_at=NULL, revision=revision+1, updated_at=now()
+		WHERE id=$1 AND user_id=$2
+		RETURNING status, to_char(date, 'YYYY-MM-DD')`, sessionID, userID, localToday).Scan(&status, &date); err != nil {
+		return fmt.Errorf("reopening scheduled sport session: %w", err)
+	}
+	if status != model.WorkoutStatusMissed {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO day_participation (
+			user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
+		VALUES ($1,$2,true,false,now(),$3,$2)
+		ON CONFLICT (user_id, date) DO UPDATE SET
+			scheduled_opportunity=true,
+			revision=day_participation.revision+1`, userID, date, timezone); err != nil {
+		return fmt.Errorf("recording missed sport opportunity: %w", err)
 	}
 	return nil
 }
@@ -342,6 +560,15 @@ func (r *sportActivityDAO) Link(ctx context.Context, userID, activityID uuid.UUI
 	if activity.ScheduledWorkoutID != nil {
 		return nil, false, &model.SportSessionConflictError{Message: "sport activity is already linked to a session", Status: session.Status, Reason: "activity_linked", Authoritative: session}
 	}
+	if activity.ExternalID != nil {
+		log, attached, err := activityWithHealthSession(ctx, tx, userID, model.HealthSession{Source: activity.Source, ExternalID: *activity.ExternalID})
+		if err != nil {
+			return nil, false, err
+		}
+		if attached {
+			return nil, false, &model.HealthSessionConflictError{Message: "health session is already attached to another activity", Reason: model.HealthSessionAttached, Authoritative: log}
+		}
+	}
 	if session.Status == model.WorkoutStatusCompleted || session.Sport.SportActivityID != nil {
 		return nil, false, &model.SportSessionConflictError{Message: "sport session is already completed", Status: session.Status, Reason: "session_completed", Authoritative: session}
 	}
@@ -415,26 +642,8 @@ func (r *sportActivityDAO) Unlink(ctx context.Context, userID, activityID uuid.U
 	// Today or later reopens the session; an earlier date is missed again and
 	// stays finalized. The activity is unchanged, and so is its own date's
 	// credit unless the activity counts only while linked (see below).
-	var status string
-	if err := tx.QueryRow(ctx, `
-		UPDATE scheduled_workouts SET
-		       status=CASE WHEN date >= $3::date THEN 'planned' ELSE 'missed' END,
-		       finalized_at=CASE WHEN date >= $3::date THEN NULL ELSE COALESCE(finalized_at, now()) END,
-		       resolution=NULL, resolved_at=NULL, revision=revision+1, updated_at=now()
-		WHERE id=$1 AND user_id=$2
-		RETURNING status`, session.ID, userID, localToday).Scan(&status); err != nil {
-		return nil, false, fmt.Errorf("reopening scheduled sport session: %w", err)
-	}
-	if status == model.WorkoutStatusMissed {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO day_participation (
-				user_id, date, scheduled_opportunity, participated, finalized_at, timezone, local_date)
-			VALUES ($1,$2,true,false,now(),$3,$2)
-			ON CONFLICT (user_id, date) DO UPDATE SET
-				scheduled_opportunity=true,
-				revision=day_participation.revision+1`, userID, session.Date, timezone); err != nil {
-			return nil, false, fmt.Errorf("recording missed sport opportunity: %w", err)
-		}
+	if err := reopenSportSession(ctx, tx, userID, session.ID, localToday, timezone); err != nil {
+		return nil, false, err
 	}
 	// Unlinked again, a sauna or an Apple Health import no longer counts: its
 	// date keeps its credit only when something else on it earns one.

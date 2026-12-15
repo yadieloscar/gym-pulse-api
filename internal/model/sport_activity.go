@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,29 @@ const (
 	ActivitySourceAppleHealth ActivitySource = "apple_health"
 )
 
+// MaxHealthSessions is how many recorded sessions one log may hold. A watch and
+// a ring can both record the same game.
+const MaxHealthSessions = 5
+
+// HealthSession names one session recorded in a health store.
+type HealthSession struct {
+	Source     ActivitySource `json:"source" enums:"apple_health"`
+	ExternalID string         `json:"external_id"`
+}
+
+// HealthSessions is the list a response carries. It is never null, so a client
+// can tell a server that supports attached sessions from one that does not.
+type HealthSessions []HealthSession
+
+// MarshalJSON writes a nil list as [], which also covers responses stored for
+// replay before the field existed.
+func (s HealthSessions) MarshalJSON() ([]byte, error) {
+	if s == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]HealthSession(s))
+}
+
 // SportActivity is one completed athlete-owned sport occurrence. Imported
 // activities carry the health store's identity and any supplied measurements.
 type SportActivity struct {
@@ -42,8 +66,12 @@ type SportActivity struct {
 	Setting *string `json:"setting,omitempty" enums:"indoor,outdoor"`
 	// ScheduledWorkoutID is the scheduled sport session this activity fulfilled.
 	ScheduledWorkoutID *uuid.UUID `json:"scheduled_workout_id,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	// StartedAt is when the sport began, when known. Date is the fact that counts.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// HealthSessions are the Apple Health sessions attached to this log.
+	HealthSessions HealthSessions `json:"health_sessions"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
 }
 
 // CreateSportActivityRequest records a completed sport. Date defaults to the
@@ -68,6 +96,16 @@ type CreateSportActivityRequest struct {
 	PerceivedEffort *int `json:"perceived_effort,omitempty"`
 	// Setting is optional: indoor or outdoor.
 	Setting *string `json:"setting,omitempty" enums:"indoor,outdoor"`
+	// StartedAt is an optional RFC 3339 instant with an offset, not in the future.
+	StartedAt *string `json:"started_at,omitempty"`
+	// HealthSessions attaches 1 to 5 Apple Health sessions to a manual activity.
+	HealthSessions []HealthSession `json:"health_sessions,omitempty"`
+}
+
+// SetHealthSessionsRequest replaces the sessions attached to a manual activity.
+// An empty list detaches them all.
+type SetHealthSessionsRequest struct {
+	HealthSessions []HealthSession `json:"health_sessions"`
 }
 
 // LinkSportActivityRequest links an owned unlinked activity to an owned open
@@ -101,6 +139,7 @@ const (
 	// SportActivityReplayed means an identical idempotent retry returned the original.
 	SportActivityReplayed
 	// SportActivityExisting means an imported workout with the same source and
-	// external identity already existed; nothing was written.
+	// external identity already existed, or is attached to a log; nothing was
+	// written.
 	SportActivityExisting
 )

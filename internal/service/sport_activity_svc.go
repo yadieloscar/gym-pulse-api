@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,11 @@ type SportActivityService interface {
 	Link(ctx context.Context, userID, activityID uuid.UUID, req model.LinkSportActivityRequest) (*model.SportSessionLinkResult, error)
 	// Unlink clears an activity's session link so the athlete can repair a wrong match.
 	Unlink(ctx context.Context, userID, activityID uuid.UUID, req model.UnlinkSportActivityRequest) (*model.SportSessionLinkResult, error)
+	// SetHealthSessions replaces the Apple Health sessions attached to a manual
+	// activity and changes nothing else about it.
+	SetHealthSessions(ctx context.Context, userID, activityID uuid.UUID, req model.SetHealthSessionsRequest) (*model.SportActivity, error)
+	// Delete removes a manual activity and the credit only it earned.
+	Delete(ctx context.Context, userID, activityID uuid.UUID) error
 }
 
 type sportActivityService struct {
@@ -63,6 +69,8 @@ func (s *sportActivityService) Create(ctx context.Context, userID uuid.UUID, req
 	req.OperationKey = strings.TrimSpace(req.OperationKey)
 	req.Notes = trimOptional(req.Notes)
 	req.ExternalID = trimOptional(req.ExternalID)
+	req.StartedAt = trimOptional(req.StartedAt)
+	req.HealthSessions = normalizeHealthSessions(req.HealthSessions)
 	if req.Source == "" {
 		req.Source = model.ActivitySourceManual
 	}
@@ -72,6 +80,14 @@ func (s *sportActivityService) Create(ctx context.Context, userID uuid.UUID, req
 	}
 	if err := validateSportRequest(req, localNow); err != nil {
 		return nil, model.SportActivityCreated, err
+	}
+	var startedAt *time.Time
+	if req.StartedAt != nil {
+		parsed, err := parseStartedAt(*req.StartedAt, localNow)
+		if err != nil {
+			return nil, model.SportActivityCreated, err
+		}
+		startedAt = &parsed
 	}
 
 	hash, err := hashPayload(req)
@@ -95,6 +111,8 @@ func (s *sportActivityService) Create(ctx context.Context, userID uuid.UUID, req
 		ScheduledWorkoutID: req.ScheduledWorkoutID,
 		PerceivedEffort:    req.PerceivedEffort,
 		Setting:            req.Setting,
+		StartedAt:          startedAt,
+		HealthSessions:     req.HealthSessions,
 	}
 	return s.activities.Create(ctx, userID, activity, profile.Timezone, req.OperationKey, hash)
 }
@@ -153,6 +171,73 @@ func (s *sportActivityService) Unlink(ctx context.Context, userID, activityID uu
 	return result, err
 }
 
+func (s *sportActivityService) SetHealthSessions(ctx context.Context, userID, activityID uuid.UUID, req model.SetHealthSessionsRequest) (*model.SportActivity, error) {
+	if req.HealthSessions == nil {
+		return nil, &model.ValidationError{Message: "health_sessions is required; send [] to detach every session", Field: "health_sessions"}
+	}
+	sessions := normalizeHealthSessions(req.HealthSessions)
+	if err := validateHealthSessions(sessions); err != nil {
+		return nil, err
+	}
+	return s.activities.SetHealthSessions(ctx, userID, activityID, sessions)
+}
+
+func (s *sportActivityService) Delete(ctx context.Context, userID, activityID uuid.UUID) error {
+	profile, err := s.profiles.Get(ctx, userID)
+	if err != nil {
+		return err
+	}
+	location, err := time.LoadLocation(profile.Timezone)
+	if err != nil {
+		return &model.ValidationError{Message: "invalid saved timezone", Field: "timezone"}
+	}
+	return s.activities.Delete(ctx, userID, activityID, s.now().In(location).Format("2006-01-02"), profile.Timezone)
+}
+
+// normalizeHealthSessions trims identities, drops repeats, and orders the list,
+// so the same set of sessions always stores and hashes the same way.
+func normalizeHealthSessions(sessions []model.HealthSession) []model.HealthSession {
+	if len(sessions) == 0 {
+		return nil
+	}
+	normalized := make([]model.HealthSession, len(sessions))
+	for i, session := range sessions {
+		normalized[i] = model.HealthSession{Source: session.Source, ExternalID: strings.TrimSpace(session.ExternalID)}
+	}
+	slices.SortFunc(normalized, func(a, b model.HealthSession) int {
+		return strings.Compare(a.ExternalID, b.ExternalID)
+	})
+	return slices.Compact(normalized)
+}
+
+func validateHealthSessions(sessions []model.HealthSession) error {
+	if len(sessions) > model.MaxHealthSessions {
+		return &model.ValidationError{Message: "an activity may have at most 5 health sessions", Field: "health_sessions"}
+	}
+	for _, session := range sessions {
+		if session.Source != model.ActivitySourceAppleHealth {
+			return &model.ValidationError{Message: "health session source must be apple_health", Field: "health_sessions"}
+		}
+		if length := utf8.RuneCountInString(session.ExternalID); length < 1 || length > 128 {
+			return &model.ValidationError{Message: "health session external_id must be between 1 and 128 characters", Field: "health_sessions"}
+		}
+	}
+	return nil
+}
+
+// parseStartedAt reads an RFC 3339 instant that is not after now.
+// PostgreSQL keeps microseconds, so a stored value reads back as it was sent.
+func parseStartedAt(value string, now time.Time) (time.Time, error) {
+	startedAt, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, &model.ValidationError{Message: "started_at must be an RFC 3339 time with an offset", Field: "started_at"}
+	}
+	if startedAt.After(now) {
+		return time.Time{}, &model.ValidationError{Message: "started_at must not be in the future", Field: "started_at"}
+	}
+	return startedAt.UTC().Truncate(time.Microsecond), nil
+}
+
 func validateSportRange(from, to string) error {
 	if err := model.ValidateDateRange(from, to); err != nil {
 		return err
@@ -200,12 +285,18 @@ func validateSportRequest(req model.CreateSportActivityRequest, localNow time.Ti
 }
 
 func validateSportOrigin(req model.CreateSportActivityRequest) error {
+	if err := validateHealthSessions(req.HealthSessions); err != nil {
+		return err
+	}
 	switch req.Source {
 	case model.ActivitySourceManual:
 		if req.ExternalID != nil {
 			return &model.ValidationError{Message: "external_id is only allowed for imported activities", Field: "external_id"}
 		}
 	case model.ActivitySourceAppleHealth:
+		if len(req.HealthSessions) > 0 {
+			return &model.ValidationError{Message: "health_sessions is only allowed for manual activities", Field: "health_sessions"}
+		}
 		if req.ExternalID == nil {
 			return &model.ValidationError{Message: "external_id is required for imported activities", Field: "external_id"}
 		}
