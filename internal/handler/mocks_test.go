@@ -60,6 +60,14 @@ type MockLogService struct {
 
 	ExerciseProgressionFunc func(ctx context.Context, userID uuid.UUID, idsParam, weeksParam string) ([]model.ExerciseProgression, error)
 	ExerciseSessionsFunc    func(ctx context.Context, userID uuid.UUID, params service.ExerciseSessionsParams) (*model.ExerciseSessionsPage, error)
+	LiftRecordsFunc         func(ctx context.Context, userID uuid.UUID, weeksParam string) ([]model.LiftRecord, error)
+}
+
+func (m *MockLogService) LiftRecords(ctx context.Context, u uuid.UUID, weeks string) ([]model.LiftRecord, error) {
+	if m.LiftRecordsFunc != nil {
+		return m.LiftRecordsFunc(ctx, u, weeks)
+	}
+	return []model.LiftRecord{}, nil
 }
 
 func (m *MockLogService) ExerciseSessions(ctx context.Context, u uuid.UUID, params service.ExerciseSessionsParams) (*model.ExerciseSessionsPage, error) {

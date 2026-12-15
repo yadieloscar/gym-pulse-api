@@ -68,6 +68,10 @@ func (fakeLogDAO) ExerciseSessions(ctx context.Context, u uuid.UUID, filter mode
 	return &model.ExerciseSessionsPage{Sessions: []model.ExerciseSession{}}, nil
 }
 
+func (fakeLogDAO) LiftBests(context.Context, uuid.UUID) ([]model.LiftWorkoutBest, error) {
+	return []model.LiftWorkoutBest{}, nil
+}
+
 func (fakeLogDAO) WeeklyHeaviestSets(ctx context.Context, u uuid.UUID, ids []uuid.UUID, since time.Time) ([]model.ExerciseProgression, error) {
 	return []model.ExerciseProgression{}, nil
 }
