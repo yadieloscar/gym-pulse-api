@@ -33,6 +33,9 @@ type LogDAO interface {
 	// ExerciseSessions returns one page of the days a lift was performed,
 	// newest first, with the heaviest set of the lift's whole history.
 	ExerciseSessions(ctx context.Context, userID uuid.UUID, filter model.ExerciseSessionsFilter) (*model.ExerciseSessionsPage, error)
+	// LiftBests returns the best sets of every strength lift in every workout
+	// the athlete has done, oldest first.
+	LiftBests(ctx context.Context, userID uuid.UUID) ([]model.LiftWorkoutBest, error)
 }
 
 type logDAO struct {
@@ -369,15 +372,15 @@ func (r *logDAO) WeeklyHeaviestSets(ctx context.Context, userID uuid.UUID, exerc
 
 // liftPerformedSQL selects the athlete's completed sets of one lift from both
 // set sources. $1 is the user, $2 the saved-workout exercise id, $3 the
-// catalog id, and $4 the lower-case trimmed name; a set matches on any of
-// them, and a null or empty one matches nothing.
+// catalog id, and $4 the lower-case trimmed names; a set matches on any of
+// them, and a null one matches nothing.
 const liftPerformedSQL = `
 	SELECT dl.date, sl.day_log_id AS parent_id, sl.set_index, sl.actual_reps, sl.actual_weight, sl.duration_seconds, sl.logged_at
 	FROM set_logs sl
 	JOIN day_logs dl ON dl.id = sl.day_log_id
 	LEFT JOIN exercises e ON e.id = sl.exercise_id
 	WHERE dl.user_id = $1 AND sl.completed = true
-	  AND (sl.exercise_id = $2 OR e.catalog_id = $3 OR ($4 <> '' AND lower(btrim(sl.exercise_name)) = $4))
+	  AND (sl.exercise_id = $2 OR e.catalog_id = $3 OR lower(btrim(sl.exercise_name)) = ANY($4::text[]))
 	UNION ALL
 	SELECT ws.date, sl.workout_session_id AS parent_id, sl.set_index, sl.actual_reps, sl.actual_weight, sl.duration_seconds, sl.logged_at
 	FROM set_logs sl
@@ -385,7 +388,7 @@ const liftPerformedSQL = `
 	LEFT JOIN exercises e ON e.id = sl.exercise_id
 	LEFT JOIN scheduled_sets ss ON ss.id = sl.scheduled_set_id
 	WHERE ws.user_id = $1 AND ws.status <> 'discarded' AND sl.completed = true
-	  AND (sl.exercise_id = $2 OR e.catalog_id = $3 OR ss.catalog_id = $3 OR ($4 <> '' AND lower(btrim(sl.exercise_name)) = $4))`
+	  AND (sl.exercise_id = $2 OR e.catalog_id = $3 OR ss.catalog_id = $3 OR lower(btrim(sl.exercise_name)) = ANY($4::text[]))`
 
 // ExerciseSessions reads one page of a lift's days, newest first, and the
 // heaviest weighted set of its whole history, in one round trip. It asks for
@@ -402,13 +405,13 @@ func (r *logDAO) ExerciseSessions(ctx context.Context, userID uuid.UUID, filter 
 		SELECT to_char(p.date, 'YYYY-MM-DD'), p.actual_reps, p.actual_weight, p.duration_seconds
 		FROM performed p JOIN days d ON d.date = p.date
 		ORDER BY p.date DESC, p.parent_id, p.set_index, p.logged_at`,
-		userID, filter.ExerciseID, filter.CatalogID, filter.Name, filter.Before, filter.Limit+1)
+		userID, filter.ExerciseID, filter.CatalogID, filter.Names, filter.Before, filter.Limit+1)
 	batch.Queue(`
 		WITH performed AS (`+liftPerformedSQL+`)
 		SELECT to_char(date, 'YYYY-MM-DD'), actual_weight, actual_reps FROM performed
 		WHERE actual_weight IS NOT NULL AND actual_reps IS NOT NULL AND actual_reps > 0
 		ORDER BY actual_weight DESC, actual_reps DESC, date ASC LIMIT 1`,
-		userID, filter.ExerciseID, filter.CatalogID, filter.Name)
+		userID, filter.ExerciseID, filter.CatalogID, filter.Names)
 	results := r.pool.SendBatch(ctx, batch)
 	defer results.Close()
 

@@ -214,6 +214,29 @@ func (h *LogHandler) ExerciseProgression(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, progressions)
 }
 
+// LiftRecords godoc
+// @Summary     The record of every lift
+// @Description Returns the best set of every strength lift the athlete has done, across planned, off-plan, and imported workouts: the heaviest set, or the most reps or longest time for a lift never done with weight. Never an estimate. Each has the set it replaced, the best set from any other workout, and the weekly heaviest sets of the last N weeks.
+// @Tags        logs
+// @Produce     json
+// @Param       weeks query int false "Number of weeks of weekly heaviest sets, 1 to 52 (default 12)"
+// @Success     200 {array}  model.LiftRecord
+// @Failure     401 {object} map[string]string
+// @Failure     422 {object} map[string]string
+// @Security    BearerAuth
+// @Router      /api/v1/exercises/lift-records [get]
+func (h *LogHandler) LiftRecords(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.MustGetUserID(r.Context())
+
+	records, err := h.svc.LiftRecords(r.Context(), userID, r.URL.Query().Get("weeks"))
+	if err != nil {
+		handleServiceError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, records)
+}
+
 // Delete godoc
 // @Summary     Delete a day log
 // @Description Permanently deletes the day log for the given date.
@@ -243,7 +266,7 @@ func (h *LogHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // @Produce     json
 // @Param       exercise_id query string false "Saved-workout exercise UUID"
 // @Param       catalog_id  query string false "Exercise catalog UUID"
-// @Param       name        query string false "Exercise name, matched without case"
+// @Param       name        query []string false "Exercise name, matched without case; repeat for up to 20 names" collectionFormat(multi)
 // @Param       before      query string false "Return days strictly before this YYYY-MM-DD date"
 // @Param       limit       query int    false "Days per page, 1 to 50 (default 20)"
 // @Success     200 {object} model.ExerciseSessionsPage
@@ -258,7 +281,7 @@ func (h *LogHandler) ExerciseSessions(w http.ResponseWriter, r *http.Request) {
 	page, err := h.svc.ExerciseSessions(r.Context(), userID, service.ExerciseSessionsParams{
 		ExerciseID: query.Get("exercise_id"),
 		CatalogID:  query.Get("catalog_id"),
-		Name:       query.Get("name"),
+		Names:      query["name"],
 		Before:     query.Get("before"),
 		Limit:      query.Get("limit"),
 	})

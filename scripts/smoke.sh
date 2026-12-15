@@ -277,6 +277,23 @@ else
   bad "GET exercises/sessions with no lift expected 422 field exercise_id, got $resp" "$(echo "$body" | head -c 200)"
 fi
 
+# ---------- 8b3. lift records wired (contract 1.27.0) ----------
+step "8b3. GET /api/v1/exercises/lift-records returns an array and validates weeks"
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=12" "${auth[@]}")
+body=$(cat /tmp/smoke.body)
+if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list); assert all(set(r)=={'name','catalog_id','names','kind','record','previous','other_best','weeks'} for r in d)" "$body" 2>/dev/null; then
+  ok "lift records endpoint returns an array (body: $(echo "$body" | head -c 60))"
+else
+  bad "GET exercises/lift-records expected 200 array, got $resp" "$(echo "$body" | head -c 200)"
+fi
+resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=53" "${auth[@]}")
+body=$(cat /tmp/smoke.body)
+if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['details']['field']=='weeks'" "$body" 2>/dev/null; then
+  ok "lift records rejects weeks=53 with field weeks"
+else
+  bad "GET exercises/lift-records?weeks=53 expected 422 field weeks, got $resp" "$(echo "$body" | head -c 200)"
+fi
+
 # ---------- 8c. stretch library wired (contract 1.16.0) ----------
 step "8c. GET /api/v1/stretching/library returns the library and PUT validates moves"
 resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/stretching/library" "${auth[@]}")

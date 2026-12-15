@@ -141,7 +141,7 @@ func TestExerciseSessions(t *testing.T) {
 	// Another athlete's heavier set under the same name and catalog entry.
 	other.liftDayLog(t, "2026-09-04", liftSet{name: "Back Squat", weight: 900, reps: 1})
 
-	lift := model.ExerciseSessionsFilter{ExerciseID: &squat, CatalogID: &catalogID, Name: "back squat", Limit: 20}
+	lift := model.ExerciseSessionsFilter{ExerciseID: &squat, CatalogID: &catalogID, Names: []string{"back squat"}, Limit: 20}
 	seconds := 45
 	all := []model.ExerciseSession{
 		{Date: "2026-09-07", Sets: []model.ExerciseSessionSet{set(12, 0), {DurationSeconds: &seconds}}},
@@ -171,8 +171,8 @@ func TestExerciseSessions(t *testing.T) {
 		}{
 			{name: "exercise id", filter: model.ExerciseSessionsFilter{ExerciseID: &squat, Limit: 20}, dates: []string{"2026-09-01"}},
 			{name: "catalog id", filter: model.ExerciseSessionsFilter{CatalogID: &catalogID, Limit: 20}, dates: []string{"2026-09-07", "2026-09-05"}},
-			{name: "name", filter: model.ExerciseSessionsFilter{Name: "back squat", Limit: 20}, dates: []string{"2026-09-03", "2026-09-01"}},
-			{name: "unknown lift", filter: model.ExerciseSessionsFilter{Name: "never lifted", Limit: 20}, dates: []string{}},
+			{name: "name", filter: model.ExerciseSessionsFilter{Names: []string{"back squat"}, Limit: 20}, dates: []string{"2026-09-03", "2026-09-01"}},
+			{name: "unknown lift", filter: model.ExerciseSessionsFilter{Names: []string{"never lifted"}, Limit: 20}, dates: []string{}},
 		}
 		for _, tc := range tests {
 			got, err := f.logs.ExerciseSessions(f.ctx, athlete.userID, tc.filter)

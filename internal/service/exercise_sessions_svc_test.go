@@ -32,13 +32,13 @@ func TestLogService_ExerciseSessions(t *testing.T) {
 			},
 			{
 				name:   "name is trimmed and lower-cased",
-				params: ExerciseSessionsParams{Name: "  Back Squat "},
-				want:   model.ExerciseSessionsFilter{Name: "back squat", Limit: 20},
+				params: ExerciseSessionsParams{Names: []string{"  Back Squat ", "BACK SQUAT", " "}},
+				want:   model.ExerciseSessionsFilter{Names: []string{"back squat"}, Limit: 20},
 			},
 			{
 				name:   "every value",
-				params: ExerciseSessionsParams{ExerciseID: " " + exerciseID.String(), CatalogID: catalogID.String(), Name: "Bench", Before: "2026-10-01", Limit: "50"},
-				want:   model.ExerciseSessionsFilter{ExerciseID: &exerciseID, CatalogID: &catalogID, Name: "bench", Before: &before, Limit: 50},
+				params: ExerciseSessionsParams{ExerciseID: " " + exerciseID.String(), CatalogID: catalogID.String(), Names: []string{"Bench"}, Before: "2026-10-01", Limit: "50"},
+				want:   model.ExerciseSessionsFilter{ExerciseID: &exerciseID, CatalogID: &catalogID, Names: []string{"bench"}, Before: &before, Limit: 50},
 			},
 			{
 				name:   "smallest page",
@@ -76,14 +76,15 @@ func TestLogService_ExerciseSessions(t *testing.T) {
 			field  string
 		}{
 			{name: "no lift named", params: ExerciseSessionsParams{}, field: "exercise_id"},
-			{name: "blank name only", params: ExerciseSessionsParams{Name: "   "}, field: "exercise_id"},
+			{name: "blank name only", params: ExerciseSessionsParams{Names: []string{"   "}}, field: "exercise_id"},
 			{name: "malformed exercise id", params: ExerciseSessionsParams{ExerciseID: "nope"}, field: "exercise_id"},
 			{name: "malformed catalog id", params: ExerciseSessionsParams{CatalogID: "nope"}, field: "catalog_id"},
-			{name: "name too long", params: ExerciseSessionsParams{Name: strings.Repeat("a", 201)}, field: "name"},
-			{name: "malformed before", params: ExerciseSessionsParams{Name: "squat", Before: "10/01/2026"}, field: "before"},
-			{name: "limit zero", params: ExerciseSessionsParams{Name: "squat", Limit: "0"}, field: "limit"},
-			{name: "limit above the cap", params: ExerciseSessionsParams{Name: "squat", Limit: "51"}, field: "limit"},
-			{name: "limit not a number", params: ExerciseSessionsParams{Name: "squat", Limit: "many"}, field: "limit"},
+			{name: "name too long", params: ExerciseSessionsParams{Names: []string{strings.Repeat("a", 201)}}, field: "name"},
+			{name: "too many names", params: ExerciseSessionsParams{Names: strings.Split("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u", ",")}, field: "name"},
+			{name: "malformed before", params: ExerciseSessionsParams{Names: []string{"squat"}, Before: "10/01/2026"}, field: "before"},
+			{name: "limit zero", params: ExerciseSessionsParams{Names: []string{"squat"}, Limit: "0"}, field: "limit"},
+			{name: "limit above the cap", params: ExerciseSessionsParams{Names: []string{"squat"}, Limit: "51"}, field: "limit"},
+			{name: "limit not a number", params: ExerciseSessionsParams{Names: []string{"squat"}, Limit: "many"}, field: "limit"},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +102,7 @@ func TestLogService_ExerciseSessions(t *testing.T) {
 	})
 
 	t.Run("a name of exactly 200 characters is accepted", func(t *testing.T) {
-		if _, err := newLogSvcWith(&MockLogDAO{}, &MockTemplateDAO{}).ExerciseSessions(ctx, userID, ExerciseSessionsParams{Name: strings.Repeat("é", 200)}); err != nil {
+		if _, err := newLogSvcWith(&MockLogDAO{}, &MockTemplateDAO{}).ExerciseSessions(ctx, userID, ExerciseSessionsParams{Names: []string{strings.Repeat("é", 200)}}); err != nil {
 			t.Errorf("ExerciseSessions: %v", err)
 		}
 	})
@@ -111,7 +112,7 @@ func TestLogService_ExerciseSessions(t *testing.T) {
 		repo := &MockLogDAO{ExerciseSessionsFunc: func(context.Context, uuid.UUID, model.ExerciseSessionsFilter) (*model.ExerciseSessionsPage, error) {
 			return nil, boom
 		}}
-		if _, err := newLogSvcWith(repo, &MockTemplateDAO{}).ExerciseSessions(ctx, userID, ExerciseSessionsParams{Name: "squat"}); !errors.Is(err, boom) {
+		if _, err := newLogSvcWith(repo, &MockTemplateDAO{}).ExerciseSessions(ctx, userID, ExerciseSessionsParams{Names: []string{"squat"}}); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want %v", err, boom)
 		}
 	})

@@ -91,6 +91,14 @@ type MockLogDAO struct {
 
 	WeeklyHeaviestSetsFunc func(ctx context.Context, userID uuid.UUID, exerciseIDs []uuid.UUID, since time.Time) ([]model.ExerciseProgression, error)
 	ExerciseSessionsFunc   func(ctx context.Context, userID uuid.UUID, filter model.ExerciseSessionsFilter) (*model.ExerciseSessionsPage, error)
+	LiftBestsFunc          func(ctx context.Context, userID uuid.UUID) ([]model.LiftWorkoutBest, error)
+}
+
+func (m *MockLogDAO) LiftBests(ctx context.Context, userID uuid.UUID) ([]model.LiftWorkoutBest, error) {
+	if m.LiftBestsFunc != nil {
+		return m.LiftBestsFunc(ctx, userID)
+	}
+	return []model.LiftWorkoutBest{}, nil
 }
 
 func (m *MockLogDAO) ExerciseSessions(ctx context.Context, userID uuid.UUID, filter model.ExerciseSessionsFilter) (*model.ExerciseSessionsPage, error) {

@@ -9,7 +9,8 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
 
 **Created**: 2026-12-15
 
-**Status**: Draft. Waiting for the owner's layout pick. Nothing is built.
+**Status**: Approved 2026-12-15. The owner picked layout A (one Records page) and all of its rules.
+Contract 1.27.0, no migration.
 
 **Input**: Give the app every lift's record, counting program work and lifts without weight.
 
@@ -19,6 +20,7 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
 | --- | --- |
 | `GET /exercises/records?ids` | Matches `set_logs.exercise_id` only, which is null on every required set of a program workout. Requires a weight. Returns an estimate. At most 100 ids, which the caller must already know |
 | `GET /exercises/progression?ids&weeks` | Same match, same weight requirement |
+| Both of the above | A saved-workout edit deletes and re-inserts its exercises, which nulls `exercise_id` on past sets, so the lift loses its record and its trend |
 | `GET /exercises/sessions` | Right match and right heaviest set, but one lift per request and no best for reps or holds |
 
 ## Decisions
@@ -29,14 +31,16 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
 - **Nothing is stored.** A record is worked out from set logs, so corrections, deletions, and imports
   are right without upkeep. No migration is expected; the plan must confirm the cost of reading an
   imported history of several thousand sets.
-- **A lift is identified as in spec 039** (saved exercise, catalog exercise, or name). A list needs
-  each set in exactly one lift, so the plan must define how the three combine and what happens when
-  one name points at two catalog exercises.
+- **A lift is identified as in spec 039** (saved exercise, catalog exercise, or name), with each set
+  in exactly one lift. A saved exercise's name never changes in place, so the name covers it. Sets of
+  one catalog exercise are one lift, whatever name they were logged under. A set with no catalog
+  exercise joins the one its name is used for; when that name is used for two, or for none, the name
+  is the lift.
 
 ## User journeys
 
 1. The app asks once and learns the record of every lift the athlete has done.
-2. The app asks for the records as they stood without one workout, to judge that workout fairly.
+2. The app judges a finished workout against every other workout, with or without a connection.
 
 ## Requirements
 
@@ -52,14 +56,16 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
   is not better, so the earliest date keeps the record. No estimate is returned.
 - **FR-005**: The replaced record MUST be the best set from before the record's own workout, so two
   improving sets in one workout do not read as a record replacing itself.
-- **FR-006**: The caller MUST be able to leave one of their own workouts out of the answer.
+- **FR-006**: The caller MUST be able to leave one of their own workouts out, from one answer it can
+  keep on the device: each record names the planned workout it came from, and carries the best set
+  from outside that workout.
 - **FR-007**: A lift MUST appear once, and its weighted record MUST equal `heaviest` from
-  `/exercises/sessions` for the same lift.
+  `/exercises/sessions` asked with the identities the record returns. For that, the sessions read
+  MUST accept more than one name.
 - **FR-008**: The app MUST be able to get the weekly best sets Progress shows for lifts done in
   program workouts too, without changing what `/exercises/progression` answers today for the same
   request.
-- **FR-009**: Only the authenticated athlete's sets are read. Another athlete's workout id in FR-006
-  changes nothing and is not revealed.
+- **FR-009**: Only the authenticated athlete's sets are read.
 - **FR-010**: Additive contract change, documented in `docs/CONTRACTS.md`. Stretching, Knee Kit
   checklists, sauna, and sport never appear.
 
@@ -67,8 +73,7 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
 
 - Storing records, notifying, or suggesting a next weight.
 - Changing or removing the estimate in `/exercises/records`.
-- A log of every time a record was beaten, unless layout C (or B's lift page) is picked; then
-  FR-001 gains that list.
+- A log of every time a record was beaten (layout C, not picked).
 
 ## Success criteria
 
@@ -79,5 +84,10 @@ which owns the gap, the rules for what a record is (D1 to D8), and the layouts.
 
 ## Compatibility and rollout
 
-Ships and deploys before the app. Next contract after 1.25.0; API spec 046, in progress elsewhere,
-may take 1.26.0 first, so the number is set at implementation.
+Ships and deploys before the app, as contract 1.27.0. Additive: one new route, and a repeatable
+`name` on `/exercises/sessions`, where one name answers as before.
+
+## Known limit
+
+When one name is used for two catalog exercises, a lift known only by that name can show a different
+best on its History page, which matches the name under both.

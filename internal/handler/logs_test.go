@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -391,14 +392,61 @@ func TestLogHandler_ExerciseProgression(t *testing.T) {
 	})
 }
 
+func TestLogHandler_LiftRecords(t *testing.T) {
+	uid := uuid.New()
+
+	t.Run("success passes weeks and writes every key", func(t *testing.T) {
+		workoutID := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+		svc := &MockLogService{LiftRecordsFunc: func(_ context.Context, userID uuid.UUID, weeks string) ([]model.LiftRecord, error) {
+			if userID != uid || weeks != "8" {
+				t.Fatalf("unexpected request: user=%s weeks=%q", userID, weeks)
+			}
+			reps := 13
+			return []model.LiftRecord{{
+				Name: "Pull-up", Names: []string{"pull-up"}, Kind: model.RecordReps,
+				Record: model.RecordSet{Reps: &reps, Date: "2026-12-08", ScheduledWorkoutID: &workoutID},
+				Weeks:  []model.ProgressionWeek{},
+			}}, nil
+		}}
+		rec := httptest.NewRecorder()
+		NewLogHandler(svc).LiftRecords(rec, newReq(t, http.MethodGet, "/?weeks=8", nil, uid))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		want := `[{"name":"Pull-up","catalog_id":null,"names":["pull-up"],"kind":"reps","record":{"weight":null,"reps":13,"duration_seconds":null,"date":"2026-12-08","scheduled_workout_id":"11111111-1111-4111-8111-111111111111"},"previous":null,"other_best":null,"weeks":[]}]`
+		if got := strings.TrimSpace(rec.Body.String()); got != want {
+			t.Errorf("body = %s, want %s", got, want)
+		}
+	})
+
+	t.Run("no lifts is an empty list", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		NewLogHandler(&MockLogService{}).LiftRecords(rec, newReq(t, http.MethodGet, "/", nil, uid))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != "[]" {
+			t.Errorf("status=%d body=%s, want 200 []", rec.Code, got)
+		}
+	})
+
+	t.Run("a validation error names its field", func(t *testing.T) {
+		svc := &MockLogService{LiftRecordsFunc: func(context.Context, uuid.UUID, string) ([]model.LiftRecord, error) {
+			return nil, &model.ValidationError{Message: "weeks must be an integer from 1 to 52", Field: "weeks"}
+		}}
+		rec := httptest.NewRecorder()
+		NewLogHandler(svc).LiftRecords(rec, newReq(t, http.MethodGet, "/?weeks=99", nil, uid))
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"field":"weeks"`) {
+			t.Errorf("status=%d body=%s, want 422 naming weeks", rec.Code, rec.Body.String())
+		}
+	})
+}
+
 func TestLogHandler_ExerciseSessions(t *testing.T) {
 	uid := uuid.New()
 	exerciseID := "11111111-1111-4111-8111-111111111111"
 
 	t.Run("success passes every query value and writes the page", func(t *testing.T) {
 		svc := &MockLogService{ExerciseSessionsFunc: func(_ context.Context, userID uuid.UUID, params service.ExerciseSessionsParams) (*model.ExerciseSessionsPage, error) {
-			want := service.ExerciseSessionsParams{ExerciseID: exerciseID, CatalogID: "c", Name: "Back Squat", Before: "2026-10-01", Limit: "2"}
-			if userID != uid || params != want {
+			want := service.ExerciseSessionsParams{ExerciseID: exerciseID, CatalogID: "c", Names: []string{"Back Squat", "High bar squat"}, Before: "2026-10-01", Limit: "2"}
+			if userID != uid || !reflect.DeepEqual(params, want) {
 				t.Fatalf("unexpected request: user=%s params=%+v", userID, params)
 			}
 			reps, weight, next := 5, 205.0, "2026-09-02"
@@ -409,7 +457,7 @@ func TestLogHandler_ExerciseSessions(t *testing.T) {
 			}, nil
 		}}
 		rec := httptest.NewRecorder()
-		NewLogHandler(svc).ExerciseSessions(rec, newReq(t, http.MethodGet, "/?exercise_id="+exerciseID+"&catalog_id=c&name=Back%20Squat&before=2026-10-01&limit=2", nil, uid))
+		NewLogHandler(svc).ExerciseSessions(rec, newReq(t, http.MethodGet, "/?exercise_id="+exerciseID+"&catalog_id=c&name=Back%20Squat&name=High%20bar%20squat&before=2026-10-01&limit=2", nil, uid))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
