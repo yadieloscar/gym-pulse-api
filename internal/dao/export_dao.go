@@ -56,6 +56,7 @@ func (r *exportDAO) Export(ctx context.Context, userID uuid.UUID, exportedAt tim
 		readExportCalculatorProfile,
 		readExportKneeKitDays,
 		readExportExerciseNotes,
+		readExportWeeklyChanges,
 	}
 	for _, read := range readers {
 		if err := read(ctx, tx, userID, out); err != nil {
@@ -507,6 +508,25 @@ func readExportExerciseNotes(ctx context.Context, tx pgx.Tx, userID uuid.UUID, o
 		return fmt.Errorf("scanning export exercise notes: %w", err)
 	}
 	out.ExerciseNotes = append(out.ExerciseNotes, notes...)
+	return nil
+}
+
+func readExportWeeklyChanges(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *model.DataExport) error {
+	rows, err := tx.Query(ctx, `
+		SELECT to_char(week_start, 'YYYY-MM-DD'), exercise_name, status, from_reps, from_weight, to_reps, to_weight, created_at, updated_at
+		FROM weekly_changes WHERE user_id=$1 ORDER BY week_start, created_at, exercise_name, id`, userID)
+	if err != nil {
+		return fmt.Errorf("querying export weekly changes: %w", err)
+	}
+	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.ExportWeeklyChange, error) {
+		var c model.ExportWeeklyChange
+		err := row.Scan(&c.WeekStart, &c.ExerciseName, &c.Status, &c.From.TargetReps, &c.From.TargetWeight, &c.To.TargetReps, &c.To.TargetWeight, &c.CreatedAt, &c.UpdatedAt)
+		return c, err
+	})
+	if err != nil {
+		return fmt.Errorf("scanning export weekly changes: %w", err)
+	}
+	out.WeeklyChanges = append(out.WeeklyChanges, changes...)
 	return nil
 }
 

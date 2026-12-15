@@ -178,6 +178,7 @@ func main() {
 	savedMealRepo := dao.NewSavedMealDAO(pool)
 	stretchLibraryRepo := dao.NewStretchLibraryDAO(pool)
 	weekOffRepo := dao.NewWeekOffDAO(pool)
+	weeklyChangeRepo := dao.NewWeeklyChangeDAO(pool)
 	exerciseNoteRepo := dao.NewExerciseNoteDAO(pool)
 	programRecapRepo := dao.NewProgramRecapDAO(pool)
 	nutritionProfileRepo := dao.NewNutritionProfileDAO(pool)
@@ -225,6 +226,7 @@ func main() {
 	savedMealSvc := service.NewSavedMealService(savedMealRepo, trainingProfileRepo)
 	stretchLibrarySvc := service.NewStretchLibraryService(stretchLibraryRepo)
 	weekOffSvc := service.NewWeekOffService(weekOffRepo)
+	weeklyChangeSvc := service.NewWeeklyChangeService(weeklyChangeRepo, v)
 	exerciseNoteSvc := service.NewExerciseNoteService(exerciseNoteRepo)
 	programRecapSvc := service.NewProgramRecapService(programRecapRepo)
 	nutritionPlanSvc := service.NewNutritionPlanService(nutritionProfileRepo, foodRepo)
@@ -273,6 +275,7 @@ func main() {
 	nutritionPlanHandler := handler.NewNutritionPlanHandler(nutritionPlanSvc)
 	stretchLibraryHandler := handler.NewStretchLibraryHandler(stretchLibrarySvc)
 	weekOffHandler := handler.NewWeekOffHandler(weekOffSvc)
+	weeklyChangeHandler := handler.NewWeeklyChangeHandler(weeklyChangeSvc)
 	exerciseNoteHandler := handler.NewExerciseNoteHandler(exerciseNoteSvc)
 	programRecapHandler := handler.NewProgramRecapHandler(programRecapSvc)
 	trainingBlockHandler := handler.NewTrainingBlockHandler(trainingBlockSvc)
@@ -284,7 +287,7 @@ func main() {
 	// screen's burst of requests costs one lookup; avatar uploads above keep
 	// asking the database.
 	activeUsers := middleware.NewActiveUserCache(authUserRepo, middleware.DefaultActiveUserCacheTTL)
-	r := router.New(cfg, logger, activeUsers, templateHandler, logHandler, statsHandler, settingsHandler, profileHandler, bodyWeightHandler, exerciseCatalogHandler, planHandler, accountHandler, readinessHandler, trainingProfileHandler, programHandler, scheduleHandler, planTransitionHandler, workoutSessionHandler, participationHandler, sportActivityHandler, healthExportHandler, nutritionHandler, foodHandler, trainingBlockHandler, programGenerationHandler, exportHandler, mobilitySessionHandler, kneeKitHandler, workoutImportHandler, savedMealHandler, nutritionPlanHandler, stretchLibraryHandler, weekOffHandler, exerciseNoteHandler, programRecapHandler)
+	r := router.New(cfg, logger, activeUsers, templateHandler, logHandler, statsHandler, settingsHandler, profileHandler, bodyWeightHandler, exerciseCatalogHandler, planHandler, accountHandler, readinessHandler, trainingProfileHandler, programHandler, scheduleHandler, planTransitionHandler, workoutSessionHandler, participationHandler, sportActivityHandler, healthExportHandler, nutritionHandler, foodHandler, trainingBlockHandler, programGenerationHandler, exportHandler, mobilitySessionHandler, kneeKitHandler, workoutImportHandler, savedMealHandler, nutritionPlanHandler, stretchLibraryHandler, weekOffHandler, exerciseNoteHandler, programRecapHandler, weeklyChangeHandler)
 
 	// Start server with graceful shutdown.
 	// Program generation holds a response open for up to its timeout, so the

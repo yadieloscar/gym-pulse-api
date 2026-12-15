@@ -60,8 +60,9 @@ brief's ranked items become this amendment; the engine refactors it names come f
   "8 to 12 reps, leave 1 to 2 in reserve." `target_reps` stays the lower bound the player
   prefills. A structured field is a later, separate contract change.
 - Q: What is the progression stance? → A: Static draft (PRODUCT.md), plus one sentence of
-  guidance in the rationale: "Add a rep each week until you reach the top of the range, then
-  add a little load." No history is read; nothing changes on its own.
+  guidance in the rationale. No history is read; nothing changes on its own. The sentence was
+  reworded by spec 048 FR-011 to "When you do every set two workouts in a row, add a rep. At the
+  top of the range, add a little load.", so it says the rule the app proposes changes by.
 - Q: Does weekly volume get checked? → A: Yes. After filling, the engine tallies sets per muscle
   group across the week against a band per goal and trims an isolation exercise from an
   over-served group or adds one for an under-served group where the session has room.

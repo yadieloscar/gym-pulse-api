@@ -63,8 +63,14 @@ func (r *weekOffDAO) List(ctx context.Context, userID uuid.UUID, from, to string
 }
 
 func (r *weekOffDAO) Timezone(ctx context.Context, userID uuid.UUID) (string, error) {
+	return trainingTimezone(ctx, r.pool, userID)
+}
+
+// trainingTimezone returns the athlete's saved training timezone, or "" when
+// they have no training profile.
+func trainingTimezone(ctx context.Context, pool *pgxpool.Pool, userID uuid.UUID) (string, error) {
 	var timezone string
-	err := r.pool.QueryRow(ctx, `SELECT timezone FROM training_profiles WHERE user_id=$1`, userID).Scan(&timezone)
+	err := pool.QueryRow(ctx, `SELECT timezone FROM training_profiles WHERE user_id=$1`, userID).Scan(&timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

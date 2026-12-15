@@ -91,18 +91,28 @@ func (s *weekOffService) resolveWeek(ctx context.Context, userID uuid.UUID, week
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}
-	location := time.UTC
-	if timezone != "" {
-		location, err = time.LoadLocation(timezone)
-		if err != nil {
-			return time.Time{}, time.Time{}, &model.ValidationError{Message: "invalid saved timezone", Field: "timezone"}
-		}
+	current, err = currentMonday(timezone, s.now())
+	if err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-	current = mondayOf(s.now().In(location))
 	if week.Before(current) {
 		return time.Time{}, time.Time{}, &model.ValidationError{Message: "week_start must not be before the current week", Field: "week_start"}
 	}
 	return week, current, nil
+}
+
+// currentMonday returns the Monday of the week now falls in, in the athlete's
+// saved timezone, or in UTC when timezone is empty.
+func currentMonday(timezone string, now time.Time) (time.Time, error) {
+	location := time.UTC
+	if timezone != "" {
+		saved, err := time.LoadLocation(timezone)
+		if err != nil {
+			return time.Time{}, &model.ValidationError{Message: "invalid saved timezone", Field: "timezone"}
+		}
+		location = saved
+	}
+	return mondayOf(now.In(location)), nil
 }
 
 // mondayOf returns the Monday of t's calendar week as a UTC midnight, the

@@ -4939,6 +4939,204 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/weekly-changes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the accepted, skipped, and undone changes of weeks whose Monday falls within from..to, oldest first.",
+                "tags": [
+                    "schedule"
+                ],
+                "summary": "List the athlete's answers to weekly changes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "First date, YYYY-MM-DD",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Last date, YYYY-MM-DD",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.WeeklyChangesResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Applies the accepted changes to the week's unstarted workouts and the program, and remembers the skipped ones. All or nothing. See docs/CONTRACTS.md \"Weekly changes\".",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedule"
+                ],
+                "summary": "Accept or skip changes to a week",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Equal to operation_key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The answers",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.AnswerWeeklyChangesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.WeeklyChangesResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/weekly-changes/{id}/undo": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Restores the earlier target wherever it is still the one the change wrote, until a workout of the week with the exercise has started.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "schedule"
+                ],
+                "summary": "Undo one weekly change",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Weekly change ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Equal to operation_key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The undo",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UndoWeeklyChangeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.WeeklyChange"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/weeks-off": {
             "get": {
                 "security": [
@@ -5456,6 +5654,23 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/model.ScheduledWorkout"
                     }
+                }
+            }
+        },
+        "model.AnswerWeeklyChangesRequest": {
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.WeeklyChangeAnswer"
+                    }
+                },
+                "operation_key": {
+                    "type": "string"
+                },
+                "week_start": {
+                    "type": "string"
                 }
             }
         },
@@ -6189,6 +6404,12 @@ const docTemplate = `{
                 },
                 "training_profile": {
                     "$ref": "#/definitions/model.ExportTrainingProfile"
+                },
+                "weekly_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ExportWeeklyChange"
+                    }
                 },
                 "workouts": {
                     "type": "array",
@@ -7172,6 +7393,32 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ExportWeeklyChange": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "exercise_name": {
+                    "type": "string"
+                },
+                "from": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "to": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "week_start": {
+                    "type": "string"
+                }
+            }
+        },
         "model.ExportWorkout": {
             "type": "object",
             "properties": {
@@ -7761,6 +8008,17 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/model.LiftWeek"
                     }
+                }
+            }
+        },
+        "model.LiftTarget": {
+            "type": "object",
+            "properties": {
+                "target_reps": {
+                    "type": "integer"
+                },
+                "target_weight": {
+                    "type": "number"
                 }
             }
         },
@@ -9941,6 +10199,22 @@ const docTemplate = `{
                 }
             }
         },
+        "model.UndoWeeklyChangeRequest": {
+            "type": "object",
+            "required": [
+                "expected_revision",
+                "operation_key"
+            ],
+            "properties": {
+                "expected_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "operation_key": {
+                    "type": "string"
+                }
+            }
+        },
         "model.UnitKind": {
             "type": "string",
             "enum": [
@@ -10258,6 +10532,81 @@ const docTemplate = `{
                 },
                 "week_start": {
                     "type": "string"
+                }
+            }
+        },
+        "model.WeeklyChange": {
+            "type": "object",
+            "properties": {
+                "catalog_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "exercise_name": {
+                    "type": "string"
+                },
+                "from": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "program_exercise_id": {
+                    "type": "string"
+                },
+                "program_workout_id": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "to": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "week_start": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.WeeklyChangeAnswer": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string"
+                },
+                "from": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "program_exercise_id": {
+                    "type": "string"
+                },
+                "to": {
+                    "$ref": "#/definitions/model.LiftTarget"
+                }
+            }
+        },
+        "model.WeeklyChangesResponse": {
+            "type": "object",
+            "properties": {
+                "weekly_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.WeeklyChange"
+                    }
                 }
             }
         },

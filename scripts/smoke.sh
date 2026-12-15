@@ -1562,6 +1562,39 @@ push_days = {weekday(w["date"]) for w in after if w["name"] == "Push" and w["dat
 check(push_days == {2}, "Push moved to Tuesdays", sorted(push_days))
 check(any(w["id"] == session["id"] and w["date"] == target for w in after), "the one-off move survived the edit", [w for w in after if w["id"] == session["id"]])
 
+# Weekly changes (contract 1.28.0): next week's Push takes a weight the program
+# does not name, replays, refuses a second answer, and is put back by an undo.
+monday = today + datetime.timedelta(days=8 - today.isoweekday())
+sunday = monday + datetime.timedelta(days=6)
+push = next(u for u in edited["workouts"] if u["name"] == "Push")
+lift = push["exercises"][0]
+
+def push_weights():
+    code, week = call("GET", "/api/v1/schedule?from=%s&to=%s" % (monday.isoformat(), sunday.isoformat()))
+    check(code == 200, "schedule of the changed week", week)
+    return {s.get("target_weight") for w in week["scheduled_workouts"] if w["program_workout_id"] == push["id"] for s in w["required_sets"]}
+
+key = "smoke-weekly-" + run
+answer = {"operation_key": key, "week_start": monday.isoformat(), "changes": [{"kind": "lift_target", "answer": "accepted",
+    "program_exercise_id": lift["id"], "from": {"target_reps": 5, "target_weight": None}, "to": {"target_reps": 5, "target_weight": 60}}]}
+status, answered = call("POST", "/api/v1/weekly-changes", answer, key)
+check(status == 201 and [c["status"] for c in answered["weekly_changes"]] == ["accepted"], "accept a weekly change", answered)
+check(push_weights() == {60}, "the week's sets carry the accepted weight", sorted(push_weights(), key=str))
+status, replay = call("POST", "/api/v1/weekly-changes", answer, key)
+check(status == 201 and replay == answered, "weekly change replay", replay)
+key = "smoke-weekly-again-" + run
+status, again = call("POST", "/api/v1/weekly-changes", dict(answer, operation_key=key), key)
+check(status == 409 and again["code"] == "WEEKLY_CHANGE_CONFLICT" and again["details"]["reason"] == "already_answered", "a second answer", again)
+key = "smoke-weekly-tuesday-" + run
+status, bad = call("POST", "/api/v1/weekly-changes", dict(answer, operation_key=key, week_start=(monday + datetime.timedelta(days=1)).isoformat()), key)
+check(status == 422 and bad["details"]["field"] == "week_start", "a week that starts on a Tuesday", bad)
+change = answered["weekly_changes"][0]
+key = "smoke-weekly-undo-" + run
+status, undone = call("POST", "/api/v1/weekly-changes/%s/undo" % change["id"], {"operation_key": key, "expected_revision": change["revision"]}, key)
+check(status == 200 and undone["status"] == "undone" and push_weights() == {None}, "undo a weekly change", undone)
+status, listed = call("GET", "/api/v1/weekly-changes?from=%s&to=%s" % (monday.isoformat(), sunday.isoformat()))
+check(status == 200 and listed["weekly_changes"] == [undone], "weekly change list", listed)
+
 # The active program cannot be removed; the replaced one can.
 status, conflict = call("DELETE", "/api/v1/programs/" + saved["id"])
 check(status == 409 and conflict["code"] == "CONFLICT" and conflict["resource"]["id"] == saved["id"], "remove active", conflict)
@@ -1574,7 +1607,7 @@ print("OK")
 PY
 )
 if [ "$(echo "$oap_out" | tail -1)" = "OK" ]; then
-  ok "one active program: saved without starting; preview wrote nothing; start replayed; five weeks sat on their weekdays with no duplicates; a move changed one session, replayed, and refused a stale revision and a past date; a weekday edit kept unit ids and the moved session; the active program could not be removed and the replaced one could"
+  ok "one active program: saved without starting; preview wrote nothing; start replayed; five weeks sat on their weekdays with no duplicates; a move changed one session, replayed, and refused a stale revision and a past date; a weekday edit kept unit ids and the moved session; a weekly change was accepted, replayed, refused twice, and undone (contract 1.28.0); the active program could not be removed and the replaced one could"
 else
   bad "one active program acceptance failed" "$(echo "$oap_out" | tail -3 | head -c 600)"
 fi

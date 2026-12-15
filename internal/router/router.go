@@ -49,6 +49,7 @@ func New(
 	weekOffHandler *handler.WeekOffHandler,
 	exerciseNoteHandler *handler.ExerciseNoteHandler,
 	programRecapHandler *handler.ProgramRecapHandler,
+	weeklyChangeHandler *handler.WeeklyChangeHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -167,6 +168,9 @@ func New(
 				r.Get("/weeks-off", weekOffHandler.List)
 				r.Put("/weeks-off/{week_start}", weekOffHandler.Take)
 				r.Delete("/weeks-off/{week_start}", weekOffHandler.End)
+				r.Get("/weekly-changes", weeklyChangeHandler.List)
+				r.Post("/weekly-changes", weeklyChangeHandler.Answer)
+				r.Post("/weekly-changes/{id}/undo", weeklyChangeHandler.Undo)
 				// The athlete's one short private note per exercise.
 				r.Get("/exercise-notes", exerciseNoteHandler.List)
 				r.Put("/exercise-notes", exerciseNoteHandler.Save)

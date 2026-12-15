@@ -29,6 +29,17 @@ definitions:
           $ref: '#/definitions/model.ScheduledWorkout'
         type: array
     type: object
+  model.AnswerWeeklyChangesRequest:
+    properties:
+      changes:
+        items:
+          $ref: '#/definitions/model.WeeklyChangeAnswer'
+        type: array
+      operation_key:
+        type: string
+      week_start:
+        type: string
+    type: object
   model.Attribution:
     properties:
       license:
@@ -535,6 +546,10 @@ definitions:
         type: array
       training_profile:
         $ref: '#/definitions/model.ExportTrainingProfile'
+      weekly_changes:
+        items:
+          $ref: '#/definitions/model.ExportWeeklyChange'
+        type: array
       workouts:
         items:
           $ref: '#/definitions/model.ExportWorkout'
@@ -1186,6 +1201,23 @@ definitions:
       usual_activity:
         type: string
     type: object
+  model.ExportWeeklyChange:
+    properties:
+      created_at:
+        type: string
+      exercise_name:
+        type: string
+      from:
+        $ref: '#/definitions/model.LiftTarget'
+      status:
+        type: string
+      to:
+        $ref: '#/definitions/model.LiftTarget'
+      updated_at:
+        type: string
+      week_start:
+        type: string
+    type: object
   model.ExportWorkout:
     properties:
       completed_at:
@@ -1597,6 +1629,13 @@ definitions:
         items:
           $ref: '#/definitions/model.LiftWeek'
         type: array
+    type: object
+  model.LiftTarget:
+    properties:
+      target_reps:
+        type: integer
+      target_weight:
+        type: number
     type: object
   model.LiftWeek:
     properties:
@@ -3081,6 +3120,17 @@ definitions:
       type_id:
         type: string
     type: object
+  model.UndoWeeklyChangeRequest:
+    properties:
+      expected_revision:
+        minimum: 1
+        type: integer
+      operation_key:
+        type: string
+    required:
+    - expected_revision
+    - operation_key
+    type: object
   model.UnitKind:
     enum:
     - exercises
@@ -3308,6 +3358,55 @@ definitions:
         type: integer
       week_start:
         type: string
+    type: object
+  model.WeeklyChange:
+    properties:
+      catalog_id:
+        type: string
+      created_at:
+        type: string
+      exercise_name:
+        type: string
+      from:
+        $ref: '#/definitions/model.LiftTarget'
+      id:
+        type: string
+      kind:
+        type: string
+      program_exercise_id:
+        type: string
+      program_workout_id:
+        type: string
+      revision:
+        type: integer
+      status:
+        type: string
+      to:
+        $ref: '#/definitions/model.LiftTarget'
+      updated_at:
+        type: string
+      week_start:
+        type: string
+    type: object
+  model.WeeklyChangeAnswer:
+    properties:
+      answer:
+        type: string
+      from:
+        $ref: '#/definitions/model.LiftTarget'
+      kind:
+        type: string
+      program_exercise_id:
+        type: string
+      to:
+        $ref: '#/definitions/model.LiftTarget'
+    type: object
+  model.WeeklyChangesResponse:
+    properties:
+      weekly_changes:
+        items:
+          $ref: '#/definitions/model.WeeklyChange'
+        type: array
     type: object
   model.WeeklyPlanDay:
     properties:
@@ -6615,6 +6714,138 @@ paths:
       summary: Update training profile
       tags:
       - goal-training
+  /api/v1/weekly-changes:
+    get:
+      description: Returns the accepted, skipped, and undone changes of weeks whose
+        Monday falls within from..to, oldest first.
+      parameters:
+      - description: First date, YYYY-MM-DD
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: Last date, YYYY-MM-DD
+        in: query
+        name: to
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.WeeklyChangesResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List the athlete's answers to weekly changes
+      tags:
+      - schedule
+    post:
+      consumes:
+      - application/json
+      description: Applies the accepted changes to the week's unstarted workouts and
+        the program, and remembers the skipped ones. All or nothing. See docs/CONTRACTS.md
+        "Weekly changes".
+      parameters:
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The answers
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.AnswerWeeklyChangesRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.WeeklyChangesResponse'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Accept or skip changes to a week
+      tags:
+      - schedule
+  /api/v1/weekly-changes/{id}/undo:
+    post:
+      consumes:
+      - application/json
+      description: Restores the earlier target wherever it is still the one the change
+        wrote, until a workout of the week with the exercise has started.
+      parameters:
+      - description: Weekly change ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The undo
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.UndoWeeklyChangeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.WeeklyChange'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Undo one weekly change
+      tags:
+      - schedule
   /api/v1/weeks-off:
     get:
       description: Returns the weeks off whose Monday falls within from..to, oldest

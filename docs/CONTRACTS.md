@@ -297,7 +297,9 @@ cannot be changed as one, returns (contract 1.26.0):
 `reason` and `resource` are `session_attached` with the log that has the
 session, `session_counted` with the planned session its import completed, or
 `activity_imported` with the imported activity.
-All five conflicts are HTTP 409. Standard errors are `401 AUTHENTICATION_REQUIRED`,
+A weekly change that no longer fits returns `WEEKLY_CHANGE_CONFLICT` with a
+`details.reason` (see "Weekly changes").
+All six conflicts are HTTP 409. Standard errors are `401 AUTHENTICATION_REQUIRED`,
 `404 NOT_FOUND`, and `422 VALIDATION_ERROR`; all have the top-level
 `{"error":"string","code":"CODE","details":{}}` shape.
 
@@ -1485,6 +1487,129 @@ Workouts already finalized as skipped stay skipped; the rest of the week's
 workouts are treated as in any other week from then on. Validation is the same
 as for `PUT`, without the 8-week limit: a week before the athlete's current
 week cannot be ended (`422`, `field: "week_start"`).
+
+### Weekly changes (contract 1.28.0)
+
+A weekly change is the athlete's answer to one change the app proposed for a
+week: the lift, the target before, the target after, and `accepted`,
+`skipped`, or `undone`. The API decides nothing: it holds no rule, no
+threshold, and no reason. The app proposes, the athlete answers, and the API
+stores the answer and applies the accepted ones. Additive in contract 1.28.0;
+older clients never call these routes.
+
+There is no field for a reason, a readiness score, or any Apple Health value. A
+field this contract does not name is ignored and never stored or logged.
+
+What an accepted change writes, in one transaction:
+
+- Every unchecked set of the exercise in the week's `planned`, unstarted
+  workouts dated today or later takes the new `target_reps` and
+  `target_weight`. Each changed workout's `revision` increases.
+- The program exercise takes the new reps, and the new weight only when the
+  program already names one. A program that names no weight keeps naming none.
+  The program's `revision` increases when it changes.
+- Workouts of later weeks that are already laid out follow the program, except
+  sets whose target the athlete edited.
+
+A later program save keeps the week's answers: they follow the exercise (same
+unit, then same `catalog_id`, else the same name), and an accepted weight the
+program does not hold is written to the week's open workouts again while the
+reps are still the accepted ones. An answer whose exercise left the program
+stays as history with `program_exercise_id: null`.
+
+A change that no longer fits answers `409`, and the whole request then changes
+nothing:
+```json
+{
+  "error": "this week's target changed",
+  "code": "WEEKLY_CHANGE_CONFLICT",
+  "details": { "reason": "target_changed", "program_exercise_id": "<uuid>" }
+}
+```
+
+| `details.reason` | Meaning |
+|---|---|
+| `target_changed` | `from` is not what the program and every open set of the week hold now |
+| `already_started` | a workout of the week with this exercise has started |
+| `not_planned` | no unstarted workout of the week holds the exercise, or (on undo) it left the program |
+| `already_answered` | the exercise already has an answer for the week that was not undone |
+| `week_over` | undo only: the week has ended |
+
+Read the schedule and the program again after a change; the responses below do
+not repeat them.
+
+**Detecting an older server.** A server older than 1.28.0 does not have these
+routes and answers 404 without the JSON error envelope; clients treat that as
+"not available yet".
+
+#### `GET /api/v1/weekly-changes?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Response 200, the answers of weeks whose `week_start` is within `from`..`to`
+inclusive, oldest first; `[]` when there are none:
+```json
+{
+  "weekly_changes": [{
+    "id": "<uuid>", "week_start": "2026-12-21", "kind": "lift_target",
+    "status": "accepted" | "skipped" | "undone",
+    "program_workout_id": "<uuid>" | null, "program_exercise_id": "<uuid>" | null,
+    "catalog_id": "<uuid>" | null, "exercise_name": "Back squat",
+    "from": { "target_reps": 5, "target_weight": 185 | null },
+    "to": { "target_reps": 5, "target_weight": 190 | null },
+    "revision": 1, "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
+  }]
+}
+```
+Both bounds are required, `to` must not be before `from`, and the range is at
+most 366 inclusive days. Otherwise `422 VALIDATION_ERROR` with `field` `from`,
+`to`, or `range`.
+
+#### `POST /api/v1/weekly-changes`
+
+Requires `Idempotency-Key` equal to `operation_key`.
+```json
+{
+  "operation_key": "weekly-2026-12-21-ab12", "week_start": "2026-12-21",
+  "changes": [{
+    "kind": "lift_target", "answer": "accepted" | "skipped",
+    "program_exercise_id": "<uuid>",
+    "from": { "target_reps": 5, "target_weight": null },
+    "to": { "target_reps": 5, "target_weight": 190 }
+  }]
+}
+```
+Response 201: `{ "weekly_changes": [WeeklyChange] }`, one per answer in request
+order. All or nothing. A skipped answer is stored and writes no target. The same
+key with the same body replays the stored response; with another body it is
+`409 IDEMPOTENCY_CONFLICT`. An exercise that is missing or not the athlete's is
+`404 NOT_FOUND`.
+
+`422 VALIDATION_ERROR` with `field`:
+
+- `week_start`: not `YYYY-MM-DD`, or not the Monday of the athlete's current or
+  next week, judged in the training profile's timezone (UTC without one).
+- `changes`: empty, or more than 40.
+- `kind`, `answer`, `program_exercise_id`: an unknown value, or the same exercise
+  twice.
+- `from`, `to`: `target_reps` outside 1 to 100, or `target_weight` that is
+  neither `null` nor above 0.
+- `to`: equal to `from`, removing a weight, or a weight that differs from `from`
+  by more than 25% and more than 10 units. The last is a guard against a broken
+  client, not a training rule.
+
+Weights carry no unit of their own; they are in `settings.weight_unit`, rounded
+to two decimals.
+
+#### `POST /api/v1/weekly-changes/{id}/undo`
+
+Requires `Idempotency-Key` equal to `operation_key`. Body:
+`{ "operation_key": "<string>", "expected_revision": 1 }`. Response 200: the
+`WeeklyChange`, now `undone`.
+
+Undoing an accepted change restores the earlier target in the week's and later
+weeks' unstarted workouts and in the program, only where the value is still the
+one the change wrote. After an undo the exercise may be answered again for the
+week. A stale `expected_revision` is `409 REVISION_CONFLICT` with the stored
+change; a missing or foreign id is `404 NOT_FOUND`.
 
 ### Exercise notes (contract 1.19.0)
 
@@ -3460,7 +3585,12 @@ A read failure answers the standard JSON error with no attachment header.
   },
   "knee_kit_days": [{ "date": "YYYY-MM-DD", "completed_items": ["morning-check"],
     "morning_pain": 3 | null, "activity_pain": null, "sharp_pain": false, "limping": false }],
-  "exercise_notes": [{ "exercise_name": "Leg press", "note": "seat height 4", "updated_at": "RFC3339" }]
+  "exercise_notes": [{ "exercise_name": "Leg press", "note": "seat height 4", "updated_at": "RFC3339" }],
+  "weekly_changes": [{ "week_start": "YYYY-MM-DD", "exercise_name": "Back squat",
+    "status": "accepted" | "skipped" | "undone",
+    "from": { "target_reps": 5, "target_weight": 185 | null },
+    "to": { "target_reps": 5, "target_weight": 190 | null },
+    "created_at": "RFC3339", "updated_at": "RFC3339" }]
 }
 ```
 
@@ -3486,6 +3616,9 @@ A read failure answers the standard JSON error with no attachment header.
 - `exercise_notes` (added in contract 1.19.0, additive, `schema_version` still
   1) holds every exercise note, ordered by exercise name ignoring case; `[]`
   when none. Exports made by an older API omit the key.
+- `weekly_changes` (added in contract 1.28.0, additive, `schema_version` still
+  1) holds every answer to a weekly change, oldest week first; `[]` when none.
+  Exports made by an older API omit the key.
 - `nutrition.saved_meals` (added in contract 1.8.0, additive, `schema_version`
   still 1) holds every saved meal in the order saved:
   `{ "name": "Usual breakfast", "section": "breakfast", "items": [{ "food_name": "Oats", "serving_label": "1 cup (81 g)", "serving_g": 81, "amount": 1 }] }`.
