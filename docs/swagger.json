@@ -385,6 +385,60 @@
                 }
             }
         },
+        "/api/v1/exercises/lift-records": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the best set of every strength lift the athlete has done, across planned, off-plan, and imported workouts: the heaviest set, or the most reps or longest time for a lift never done with weight. Never an estimate. Each has the set it replaced, the best set from any other workout, and the best set of each of the last N weeks.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "logs"
+                ],
+                "summary": "The record of every lift",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Number of weeks of weekly best sets, 1 to 52 (default 12)",
+                        "name": "weeks",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.LiftRecord"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/exercises/progression": {
             "get": {
                 "security": [
@@ -530,8 +584,12 @@
                         "in": "query"
                     },
                     {
-                        "type": "string",
-                        "description": "Exercise name, matched without case",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Exercise name, matched without case; repeat for up to 20 names",
                         "name": "name",
                         "in": "query"
                     },
@@ -7652,6 +7710,78 @@
                 }
             }
         },
+        "model.LiftRecord": {
+            "type": "object",
+            "properties": {
+                "catalog_id": {
+                    "description": "CatalogID and Names are the identities that name this lift to\nGET /exercises/sessions. Names are lower case and trimmed.",
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/model.RecordKind"
+                },
+                "name": {
+                    "description": "Name is the name the lift was last logged under.",
+                    "type": "string"
+                },
+                "names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "other_best": {
+                    "description": "OtherBest is the best set from any other workout, before or after. A\nclient comparing the record's own workout uses it in place of Record.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.RecordSet"
+                        }
+                    ]
+                },
+                "previous": {
+                    "description": "Previous is the best set from a day before the record's, the one it\nreplaced. Null when the first day the lift was done still holds it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.RecordSet"
+                        }
+                    ]
+                },
+                "record": {
+                    "$ref": "#/definitions/model.RecordSet"
+                },
+                "weeks": {
+                    "description": "Weeks are the best sets of each week in the requested window, by Kind,\noldest first. A week without one is left out.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LiftWeek"
+                    }
+                }
+            }
+        },
+        "model.LiftWeek": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "duration_seconds": {
+                    "type": "integer"
+                },
+                "reps": {
+                    "type": "integer"
+                },
+                "scheduled_workout_id": {
+                    "description": "ScheduledWorkoutID is the planned workout the set was done in; null for\nan off-plan or imported workout.",
+                    "type": "string"
+                },
+                "week_start": {
+                    "type": "string"
+                },
+                "weight": {
+                    "type": "number"
+                }
+            }
+        },
         "model.LogMealRequest": {
             "type": "object",
             "properties": {
@@ -8716,6 +8846,40 @@
                     "items": {
                         "$ref": "#/definitions/model.RecentFood"
                     }
+                }
+            }
+        },
+        "model.RecordKind": {
+            "type": "string",
+            "enum": [
+                "weight",
+                "reps",
+                "time"
+            ],
+            "x-enum-varnames": [
+                "RecordWeight",
+                "RecordReps",
+                "RecordTime"
+            ]
+        },
+        "model.RecordSet": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "duration_seconds": {
+                    "type": "integer"
+                },
+                "reps": {
+                    "type": "integer"
+                },
+                "scheduled_workout_id": {
+                    "description": "ScheduledWorkoutID is the planned workout the set was done in; null for\nan off-plan or imported workout.",
+                    "type": "string"
+                },
+                "weight": {
+                    "type": "number"
                 }
             }
         },

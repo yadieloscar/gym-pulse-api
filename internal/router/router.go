@@ -259,6 +259,8 @@ func New(
 				r.Get("/exercises/history", logHandler.ExerciseHistory)
 				// Per-exercise all-time records (heaviest + best e1RM)
 				r.Get("/exercises/records", logHandler.ExerciseRecords)
+				// Every lift's record, planned work included (Records page, finish)
+				r.Get("/exercises/lift-records", logHandler.LiftRecords)
 				// Per-exercise weekly heaviest set (Progress trend)
 				r.Get("/exercises/progression", logHandler.ExerciseProgression)
 				// One lift's past sessions, paged (exercise history page)

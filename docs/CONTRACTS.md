@@ -2467,6 +2467,57 @@ no idempotency key and no revision.
 A server older than 1.15.0 does not have this route and answers 404 without the
 JSON error envelope; clients treat that as "not available yet".
 
+### `GET /api/v1/exercises/lift-records?weeks=N` → `LiftRecord[]` (contract 1.27.0)
+The best set of **every** strength lift the athlete has done, across planned,
+off-plan, and imported workouts. One request answers for the Records page,
+Progress, and the finish screen, and can be kept on the device. Read-only: no
+idempotency key and no revision. `/exercises/records` and
+`/exercises/progression` are unchanged; they match a saved-workout exercise id
+only, so they miss planned sets, and sets whose saved workout was edited later.
+
+- `weeks` follows `/exercises/progression`: default 12, 1 to 52, anything else
+  → 422 `VALIDATION_ERROR` with `details.field: "weeks"`.
+- A set counts when it is completed, is strength and not cardio, and has reps
+  or a duration above zero, from day logs and from workout sessions that are
+  not discarded. Stretching, checklists, sauna, and sport never appear.
+- `kind` is `weight` once the lift has any set with a weight above zero and
+  reps; otherwise `reps` when any set has reps; otherwise `time`.
+- Better means heavier, then more reps at that weight; or more reps; or
+  longer. Equal is not better, so the earliest day keeps the record. Estimates
+  are never returned.
+- `record`, `previous`, and `other_best` share one shape. `weight` and `reps`
+  are set for `weight`, `reps` for `reps`, `duration_seconds` for `time`; the
+  rest are `null`. `scheduled_workout_id` is the planned workout the set was
+  done in, `null` for an off-plan or imported workout.
+- `previous` is the best set from a day before the record's day, the one it
+  replaced. `null` means the record is the first mark and beat nothing.
+- `other_best` is the best set from any **other** workout, earlier or later,
+  or `null`. A client judging a planned workout whose sets may already be
+  stored compares with `other_best` when `record.scheduled_workout_id` is that
+  workout, and with `record` otherwise.
+- `weeks` are the best sets of each week in the window, measured by `kind`,
+  oldest first; a week without one is left out. Each is the `record` shape plus
+  `week_start` (the Monday).
+- Sets of one catalog exercise are one lift, whatever name they were logged
+  under. A set with no catalog exercise joins the one its name is used for;
+  when that name is used for two, or for none, the name is the lift.
+- `name` is the name last logged. Sending `catalog_id` and every one of
+  `names` (lower case, at most 20) to `/exercises/sessions` gives the lift's
+  history, whose `heaviest` is the `weight` record. `names` leaves out a name
+  that another catalog exercise also uses.
+- Newest record first, then by name. The list is `[]`, never `null`.
+```json
+[
+  { "name": "Bench Press", "catalog_id": "uuid", "names": ["bench press"], "kind": "weight",
+    "record": { "weight": 190, "reps": 3, "duration_seconds": null, "date": "2026-12-08", "scheduled_workout_id": "uuid" },
+    "previous": { "weight": 185, "reps": 5, "duration_seconds": null, "date": "2026-12-01", "scheduled_workout_id": null },
+    "other_best": { "weight": 185, "reps": 5, "duration_seconds": null, "date": "2026-12-01", "scheduled_workout_id": null },
+    "weeks": [ { "week_start": "2026-12-07", "weight": 190, "reps": 3, "duration_seconds": null, "date": "2026-12-08", "scheduled_workout_id": "uuid" } ] }
+]
+```
+A server older than 1.27.0 does not have this route and answers 404 without the
+JSON error envelope; clients treat that as "not available yet".
+
 ### `GET /api/v1/exercises/sessions` → `ExerciseSessionsPage` (contract 1.18.0)
 One lift's past sessions, newest first, for the exercise history page. Unlike
 `/exercises/history`, `/exercises/records`, and `/exercises/progression`, this
@@ -2481,9 +2532,12 @@ Query:
   `details.field: "exercise_id"`. A malformed UUID → 422 naming its field.
   `name` is trimmed, matched without case against the name stored with each
   set, and at most 200 characters → otherwise 422 with `details.field: "name"`.
+  Since contract 1.27.0 `name` may be sent up to 20 times and a set matches any
+  of them; more → 422 with `details.field: "name"`. An older server reads the
+  first one only.
 - A set belongs to the lift when it matches **any** identity given: its
   `exercise_id` is the one sent; its saved-workout exercise or its planned set
-  points at `catalog_id`; or its stored name equals `name`. Clients send every
+  points at `catalog_id`; or its stored name equals a `name`. Clients send every
   identity they hold so planned work, off-plan work, and imported history
   appear together.
 - `limit` is the number of days per page: default 20, 1 to 50. Anything else →

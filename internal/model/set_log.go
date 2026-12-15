@@ -127,12 +127,11 @@ type ExerciseSessionsPage struct {
 
 // ExerciseSessionsFilter names one lift and one page of its history. A set
 // belongs to the lift when it matches any identity given: the saved-workout
-// exercise, the catalog entry, or the name (lower case, trimmed; "" matches
-// nothing). Before, when set, keeps days strictly earlier than it.
+// exercise, the catalog entry, or one of the names (lower case, trimmed). Before, when set, keeps days strictly earlier than it.
 type ExerciseSessionsFilter struct {
 	ExerciseID *uuid.UUID
 	CatalogID  *uuid.UUID
-	Name       string
+	Names      []string
 	Before     *time.Time
 	Limit      int
 }

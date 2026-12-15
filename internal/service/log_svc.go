@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ type LogService interface {
 	ExerciseRecords(ctx context.Context, userID uuid.UUID, idsParam string) ([]model.ExerciseRecord, error)
 	ExerciseProgression(ctx context.Context, userID uuid.UUID, idsParam, weeksParam string) ([]model.ExerciseProgression, error)
 	ExerciseSessions(ctx context.Context, userID uuid.UUID, params ExerciseSessionsParams) (*model.ExerciseSessionsPage, error)
+	LiftRecords(ctx context.Context, userID uuid.UUID, weeksParam string) ([]model.LiftRecord, error)
 }
 
 // ExerciseSessionsParams carries the raw query values of
@@ -31,7 +33,7 @@ type LogService interface {
 type ExerciseSessionsParams struct {
 	ExerciseID string
 	CatalogID  string
-	Name       string
+	Names      []string
 	Before     string
 	Limit      string
 }
@@ -263,20 +265,15 @@ func (s *logService) ExerciseProgression(ctx context.Context, userID uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	weeks := defaultProgressionWeeks
-	if weeksParam != "" {
-		n, err := strconv.Atoi(weeksParam)
-		if err != nil || n < 1 || n > maxProgressionWeeks {
-			return nil, &model.ValidationError{Message: "weeks must be an integer from 1 to 52", Field: "weeks"}
-		}
-		weeks = n
+	weeks, err := parseProgressionWeeks(weeksParam)
+	if err != nil {
+		return nil, err
 	}
 	if len(ids) == 0 {
 		return []model.ExerciseProgression{}, nil
 	}
 
-	since := model.MondayOfWeek(time.Now()).AddDate(0, 0, -7*(weeks-1))
-	found, err := s.repo.WeeklyHeaviestSets(ctx, userID, ids, since)
+	found, err := s.repo.WeeklyHeaviestSets(ctx, userID, ids, progressionSince(weeks))
 	if err != nil {
 		return nil, err
 	}
@@ -296,15 +293,33 @@ func (s *logService) ExerciseProgression(ctx context.Context, userID uuid.UUID, 
 	return progressions, nil
 }
 
+func parseProgressionWeeks(weeksParam string) (int, error) {
+	if weeksParam == "" {
+		return defaultProgressionWeeks, nil
+	}
+	n, err := strconv.Atoi(weeksParam)
+	if err != nil || n < 1 || n > maxProgressionWeeks {
+		return 0, &model.ValidationError{Message: "weeks must be an integer from 1 to 52", Field: "weeks"}
+	}
+	return n, nil
+}
+
+// progressionSince is the Monday that starts a window of weeks ending with
+// the current week, on the server clock.
+func progressionSince(weeks int) time.Time {
+	return model.MondayOfWeek(time.Now()).AddDate(0, 0, -7*(weeks-1))
+}
+
 const (
 	defaultExerciseSessionsLimit = 20
 	maxExerciseSessionsLimit     = 50
 	maxExerciseNameLength        = 200
+	maxExerciseNames             = 20
 )
 
 // ExerciseSessions returns one page of the days the athlete performed a
 // lift, newest first. The lift is named by a saved-workout exercise id, a
-// catalog id, a name, or any mix; a set that matches any of them belongs to
+// catalog id, one or more names, or any mix; a set that matches any of them belongs to
 // it, so planned and off-plan work appear together.
 func (s *logService) ExerciseSessions(ctx context.Context, userID uuid.UUID, params ExerciseSessionsParams) (*model.ExerciseSessionsPage, error) {
 	filter := model.ExerciseSessionsFilter{Limit: defaultExerciseSessionsLimit}
@@ -318,11 +333,19 @@ func (s *logService) ExerciseSessions(ctx context.Context, userID uuid.UUID, par
 	} else if ok {
 		filter.CatalogID = &id
 	}
-	filter.Name = strings.ToLower(strings.TrimSpace(params.Name))
-	if utf8.RuneCountInString(filter.Name) > maxExerciseNameLength {
-		return nil, &model.ValidationError{Message: "name must be at most 200 characters", Field: "name"}
+	for _, raw := range params.Names {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if utf8.RuneCountInString(name) > maxExerciseNameLength {
+			return nil, &model.ValidationError{Message: "name must be at most 200 characters", Field: "name"}
+		}
+		if name != "" && !slices.Contains(filter.Names, name) {
+			filter.Names = append(filter.Names, name)
+		}
 	}
-	if filter.ExerciseID == nil && filter.CatalogID == nil && filter.Name == "" {
+	if len(filter.Names) > maxExerciseNames {
+		return nil, &model.ValidationError{Message: "at most 20 names are allowed", Field: "name"}
+	}
+	if filter.ExerciseID == nil && filter.CatalogID == nil && len(filter.Names) == 0 {
 		return nil, &model.ValidationError{Message: "one of exercise_id, catalog_id, or name is required", Field: "exercise_id"}
 	}
 	if params.Before != "" {
