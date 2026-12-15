@@ -106,6 +106,12 @@ func handleServiceError(w http.ResponseWriter, err error) {
 		return
 	}
 
+	var healthSession *model.HealthSessionConflictError
+	if errors.As(err, &healthSession) {
+		writeJSON(w, http.StatusConflict, apiError{Error: healthSession.Message, Code: "HEALTH_SESSION_CONFLICT", Details: map[string]string{"reason": healthSession.Reason}, Resource: healthSession.Authoritative})
+		return
+	}
+
 	var conflict *model.ConflictError
 	if errors.As(err, &conflict) {
 		code := "CONFLICT"

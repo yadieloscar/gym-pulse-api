@@ -33,7 +33,8 @@ func (h *SportActivityHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Create records a completed sport and preserves participation atomically.
 // A new activity or an identical idempotent replay answers 201; a re-imported
-// health workout answers 200 with the activity it already produced.
+// health workout answers 200 with the activity it already produced, or with the
+// log the athlete attached it to.
 func (h *SportActivityHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateSportActivityRequest
 	if !decodeMutation(w, r, &req, "") || !matchIdempotencyKey(w, r, req.OperationKey) {
@@ -73,4 +74,31 @@ func (h *SportActivityHandler) Unlink(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.Unlink(r.Context(), middleware.MustGetUserID(r.Context()), id, req)
 	respond(w, result, err, http.StatusOK)
+}
+
+// SetHealthSessions replaces the Apple Health sessions attached to a log.
+func (h *SportActivityHandler) SetHealthSessions(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req model.SetHealthSessionsRequest
+	if !decodeMutation(w, r, &req, "") {
+		return
+	}
+	activity, err := h.svc.SetHealthSessions(r.Context(), middleware.MustGetUserID(r.Context()), id, req)
+	respond(w, activity, err, http.StatusOK)
+}
+
+// Delete removes one activity the athlete logged; an import is refused.
+func (h *SportActivityHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete(r.Context(), middleware.MustGetUserID(r.Context()), id); err != nil {
+		handleServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

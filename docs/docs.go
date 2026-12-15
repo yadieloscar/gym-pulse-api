@@ -6978,6 +6978,13 @@ const docTemplate = `{
                 "energy_kcal": {
                     "type": "integer"
                 },
+                "health_session_ids": {
+                    "description": "HealthSessionIDs are the Apple Health sessions attached to this log.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "string"
                 },
@@ -6997,6 +7004,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "sport_name": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "description": "StartedAt is when the sport began, when known.",
                     "type": "string"
                 }
             }

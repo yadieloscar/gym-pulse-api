@@ -36,6 +36,7 @@ func (r *accountDAO) DeleteUserData(ctx context.Context, userID uuid.UUID) error
 	statements := []string{
 		`DELETE FROM day_logs WHERE user_id = $1`,
 		`DELETE FROM workout_imports WHERE user_id = $1`,
+		`DELETE FROM sport_activity_health_sessions WHERE user_id = $1`,
 		`DELETE FROM sport_activities WHERE user_id = $1`,
 		`DELETE FROM mobility_sessions WHERE user_id = $1`,
 		`DELETE FROM stretch_libraries WHERE user_id = $1`,

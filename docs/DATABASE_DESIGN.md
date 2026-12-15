@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **47 tables and 505 supported columns**. For the Supabase-managed
+The current inventory contains **48 tables and 511 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -969,6 +969,7 @@ active it also updates that program's planned unstarted sessions in the same tra
 | `scheduled_workout_id` | `uuid` | nullable | Scheduled sport session this activity fulfilled | Health |
 | `perceived_effort` | `smallint` | nullable | Athlete's whole-session effort, 1–10, given after the fact | Health |
 | `setting` | `text` | nullable | Where the athlete did it: `indoor` or `outdoor` | Health |
+| `started_at` | `timestamptz` | nullable | When the sport began, when known; `date` decides what counts | Health |
 
 **Current constraints and indexes**
 
@@ -990,6 +991,29 @@ policies and existing Data API roles have table privileges revoked.
 - Link and unlink (contract 1.3.0) change only `scheduled_workout_id`, take `schedule:` then `sport-activity:`, lock the activity and session rows, and store an idempotency response.
 
 **Migration source**: 018, 022 (origin, identity, and measurements), 027 (scheduled sport session link), 028 (perceived effort).
+
+### Table: `public.sport_activity_health_sessions`
+
+**Purpose**: Says that a session recorded in Apple Health is the same game as an activity the athlete logged. A row may name a session that was never imported.
+
+| Column | Type | Null/default | Meaning | Sensitivity |
+|---|---|---|---|---|
+| `user_id` | `uuid` | not null | Authenticated owner | Account |
+| `source` | `text` | not null | Health store: `apple_health` | Health |
+| `external_id` | `text` | not null | The health store's identity for the session | Health |
+| `sport_activity_id` | `uuid` | not null | The log that has the session | Health |
+| `created_at` | `timestamptz` | not null; `now()` | When it was attached | Operational |
+
+**Current constraints and indexes**
+
+- PK `(user_id, source, external_id)`: one athlete's session belongs to at most one log.
+- FK `user_id → auth.users(id) ON DELETE CASCADE`; FK `sport_activity_id → sport_activities(id) ON DELETE CASCADE`.
+- Checks: `source = 'apple_health'`; `external_id` 1–128 characters. At most five sessions per log, and only on a `manual` activity, are enforced by the API.
+- Index `idx_sport_activity_health_sessions_activity(sport_activity_id)`.
+
+**Ownership/lifecycle**: Private to the authenticated owner. Written only under the `sport-activity:` lock, after checking that no other log has the session and that its import completed no planned session. While a row exists, the `sport_activities` import with the same identity is kept but left out of lists and exports, and a later import of it writes nothing. It never changes credit: an attached import is unlinked, so it earns none. Removed with its log or the account. RLS, Data API revocation, and runtime-role provisioning use `secure_table`.
+
+**Migration source**: 061.
 
 ### Table: `public.health_exports`
 
@@ -1632,7 +1656,7 @@ The count is derived from the final state after migration 041, not the sum of ev
 
 | Parent | Child/reference | Delete action | Historical effect |
 |---|---|---|---|
-| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes` | Cascade | Removes all application-owned data |
+| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes`, `sport_activity_health_sessions` | Cascade | Removes all application-owned data |
 | `food_catalog` | `food_entries`, `saved_meal_items` | Restrict | Catalog rows are never deleted; entries and meal items keep their reference |
 | `user_foods` | `food_entries` | Restrict | Own foods are archived, never deleted |
 | `user_foods` | `saved_meal_items` | No action, deferred | A held own food cannot be deleted on its own; the identity cascade removes meal and food together |
@@ -1655,6 +1679,7 @@ The count is derived from the final state after migration 041, not the sum of ev
 | `scheduled_workouts` | `scheduled_sets` | Cascade | Removes planned composition |
 | `scheduled_workouts` | `workout_sessions` | Set null | Keeps performed session |
 | `scheduled_workouts` | `sport_activities` | Set null | Keeps the completed sport activity; the session loses its link |
+| `sport_activities` | `sport_activity_health_sessions` | Cascade | Detaches the log's Apple Health sessions; an import of one is listed again |
 | `scheduled_sets` | `set_logs` | Set null | Keeps performed result snapshot |
 | `workout_sessions` | session `set_logs` | Cascade | Removes complete performed session detail |
 | `programs` | `criteria_training_blocks` | Set null | Keeps athlete-authored block |
@@ -1765,6 +1790,7 @@ snapshot; `set_logs` is the preferred per-set history.
 | `sport_activities` | `idx_sport_activities_user_date` | Owner/date/creation/ID history order |
 | `sport_activities` | `ux_sport_activities_user_source_external(user_id, source, external_id)` partial unique | One activity per imported health workout |
 | `sport_activities` | `ux_sport_activities_scheduled_workout(scheduled_workout_id)` partial unique | One activity per scheduled sport session; schedule-side link lookup |
+| `sport_activity_health_sessions` | `idx_sport_activity_health_sessions_activity(sport_activity_id)` | The sessions of each listed activity; cascade on delete |
 | `health_exports` | `ux_health_exports_workout(user_id, workout_kind, workout_id, source)` unique | One Health export per finished workout and origin |
 | `health_exports` | `idx_health_exports_user_exported(user_id, exported_at DESC, id DESC)` | Owner export history |
 | `program_generations` | `idx_program_generations_user_date(user_id, local_date, status)` | Daily program-draft count per athlete |
@@ -2490,6 +2516,7 @@ Report one of:
 | 057 | `program_workouts.week_targets` (nullable JSONB, a sport unit's planned minutes for named weeks) and `sport_intensity`; `scheduled_workouts.sport_intensity` (snapshot); `sport_activities.setting` (`indoor` or `outdoor`), each with its check. Additive; no row rewritten |
 | 058 | Data only, no schema change. Removes the `day_participation` credit a sauna (an unlinked `other` activity named "Sauna") gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
 | 059 | Data only, no schema change. Removes the `day_participation` credit an unlinked Apple Health import (`source` `apple_health`, no `scheduled_workout_id`) gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
+| 061 | `sport_activity_health_sessions` (the Apple Health sessions attached to a sport log), `secure_table` provisioning; `sport_activities.started_at` (nullable). Additive; no row rewritten and no credit changed |
 
 ## 19. Decision summary
 

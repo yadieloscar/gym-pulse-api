@@ -284,7 +284,20 @@ completed returns:
 ```
 Link and unlink add `details.reason` (`activity_linked`, `session_completed`,
 `not_linked`).
-All four conflicts are HTTP 409. Standard errors are `401 AUTHENTICATION_REQUIRED`,
+An Apple Health session that cannot be attached to a log, or an import that
+cannot be changed as one, returns (contract 1.26.0):
+```json
+{
+  "error": "health session is already attached to another activity",
+  "code": "HEALTH_SESSION_CONFLICT",
+  "details": { "reason": "session_attached" },
+  "resource": { "id": "<uuid>", "sport_id": "volleyball", "source": "manual" }
+}
+```
+`reason` and `resource` are `session_attached` with the log that has the
+session, `session_counted` with the planned session its import completed, or
+`activity_imported` with the imported activity.
+All five conflicts are HTTP 409. Standard errors are `401 AUTHENTICATION_REQUIRED`,
 `404 NOT_FOUND`, and `422 VALIDATION_ERROR`; all have the top-level
 `{"error":"string","code":"CODE","details":{}}` shape.
 
@@ -1652,6 +1665,66 @@ included in the data export (`null` when unset). It is a display fact and never
 feeds records, volume, distribution, or participation. Any other value returns
 `422` on `setting`.
 
+Contract 1.26.0 lets the athlete turn a session recorded in Apple Health into
+a log. A `manual` activity may carry two more optional fields:
+
+```json
+{
+  "date": "2026-12-08", "sport_id": "volleyball", "sport_name": "Volleyball",
+  "duration_minutes": 92, "operation_key": "sport-create-456",
+  "started_at": "2026-12-08T18:30:00-08:00",
+  "health_sessions": [
+    { "source": "apple_health", "external_id": "9B3C2E1A-6F0D-4A51-9C7E-2B1F0D8E4A77" }
+  ]
+}
+```
+
+`started_at` is an RFC 3339 time with an offset and not in the future; it is
+accepted for any `source`, returned in UTC when set, and never decides which
+date counts. `health_sessions` holds at most five sessions, because a watch and
+a ring can record the same game; repeats are dropped, `source` must be
+`apple_health`, and `external_id` is trimmed and 1–128 characters. It is
+rejected on an import. Any other value returns `422` on `started_at` or
+`health_sessions`.
+
+The log, its sessions, a `scheduled_workout_id`, and participation commit
+together. The log is an ordinary `manual` activity, so its date counts. While a
+session is attached, the activity an import made of it is kept but left out of
+`GET /sport-activities` and the data export. A session never imported may be
+attached too: when its import arrives later it answers 200 with the log, writes
+nothing, and completes no planned session. A session another log has returns
+`409 HEALTH_SESSION_CONFLICT` with `reason: "session_attached"`; one whose
+import completed a planned session returns `session_counted`, because it already
+counts. The rule for unattached imports above is unchanged.
+
+Every activity in a response carries `health_sessions`, `[]` when it has none.
+A server older than 1.26.0 omits the key, ignores it on write, and has neither
+of the two routes below.
+
+#### `PUT /api/v1/sport-activities/{id}/health-sessions` (contract 1.26.0)
+
+```json
+{ "health_sessions": [{ "source": "apple_health", "external_id": "9B3C…" }] }
+```
+
+Makes the list the whole set attached to an owned `manual` activity; `[]`
+detaches every session, and a missing key is `422`. Nothing else about the
+activity changes, and neither does any date's participation. A detached session
+that was imported is listed again and does not count. Response 200 is the
+activity. The request is idempotent and the last write wins, so it takes no
+operation key. Conflicts are those above; an imported activity returns
+`409 HEALTH_SESSION_CONFLICT` with `reason: "activity_imported"`.
+
+#### `DELETE /api/v1/sport-activities/{id}` (contract 1.26.0)
+
+Deletes an owned `manual` activity and answers 204 with no body. Its sessions
+are detached, a planned session it completed reopens exactly as unlink does, and
+its date loses participation unless something else on the date earns it. An
+imported activity returns `409 HEALTH_SESSION_CONFLICT` with
+`reason: "activity_imported"`, because the next import would bring it back. A
+missing, foreign, or already deleted activity returns the shared 404, so a
+client retrying a delete treats 404 as done.
+
 #### `POST /api/v1/sport-activities/{id}/link` (contract 1.3.0)
 
 ```json
@@ -1665,7 +1738,8 @@ recording against it would, without crediting participation again. Response
 200 is `{ "sport_activity": SportActivity, "scheduled_workout": ScheduledWorkout }`.
 A missing or foreign activity or session returns the shared 404; an exercise
 workout returns `422` on `kind`; a different sport returns `422` on `sport_id`;
-a stale revision returns `409 REVISION_CONFLICT`; an already linked activity or
+a stale revision returns `409 REVISION_CONFLICT`; an import attached to a log
+returns `409 HEALTH_SESSION_CONFLICT`; an already linked activity or
 a completed session returns `409 SPORT_SESSION_CONFLICT` with
 `details.reason` `activity_linked` or `session_completed` and the session as
 `resource`. A verbatim retry replays the stored response.
@@ -1694,6 +1768,7 @@ Response 201 is the authoritative activity. `source` is always present;
   "sport_id": "basketball", "sport_name": "Basketball",
   "duration_minutes": 60, "notes": "Pickup game",
   "source": "manual", "scheduled_workout_id": "<uuid> (when linked)",
+  "started_at": "<RFC3339> (when known)", "health_sessions": [],
   "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
 }
 ```
@@ -1711,8 +1786,8 @@ distribution, or lifted volume.
 #### `GET /api/v1/sport-activities/{id}`
 
 Response 200 is the owned activity. A missing or foreign UUID returns the same
-404 `NOT_FOUND` response. Sport activities have no edit or delete route in v1;
-account deletion removes them.
+404 `NOT_FOUND` response. Sport activities have no edit route in v1; a wrong
+log is deleted and logged again. Account deletion removes them all.
 
 ### Mobility sessions (contract 1.5.0)
 
@@ -3313,7 +3388,8 @@ A read failure answers the standard JSON error with no attachment header.
     "duration_minutes": 60, "perceived_effort": 7 | null, "distance_meters": null,
     "energy_kcal": null, "avg_heart_rate_bpm": null,
     "setting": "indoor" | "outdoor" | null,
-    "source": "manual" | "apple_health", "notes": null
+    "source": "manual" | "apple_health", "notes": null,
+    "started_at": "RFC3339" | null, "health_session_ids": ["9B3C2E1A-…"]
   }],
   "body_weights": [{ "date": "YYYY-MM-DD", "weight": 80.4, "unit": "lb" | "kg" }],
   "nutrition": {

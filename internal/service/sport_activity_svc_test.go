@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +24,8 @@ type sportActivityRepo struct {
 	outcome    model.SportActivityCreateOutcome
 	err        error
 	linked     *linkCall
+	sessions   []model.HealthSession
+	deletedOn  string
 }
 
 func (r *sportActivityRepo) List(context.Context, uuid.UUID, string, string) ([]model.SportActivity, error) {
@@ -56,6 +61,19 @@ func (r *sportActivityRepo) Unlink(_ context.Context, _ uuid.UUID, activityID uu
 		return nil, false, r.err
 	}
 	return &model.SportSessionLinkResult{SportActivity: model.SportActivity{ID: activityID}}, false, nil
+}
+
+func (r *sportActivityRepo) SetHealthSessions(_ context.Context, _ uuid.UUID, activityID uuid.UUID, sessions []model.HealthSession) (*model.SportActivity, error) {
+	r.sessions = sessions
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &model.SportActivity{ID: activityID, HealthSessions: sessions}, nil
+}
+
+func (r *sportActivityRepo) Delete(_ context.Context, _, _ uuid.UUID, localToday, timezone string) error {
+	r.deletedOn, r.timezone = localToday, timezone
+	return r.err
 }
 
 type linkCall struct {
@@ -381,5 +399,146 @@ func TestSportActivityServiceLinkAndUnlinkValidateAndPassThrough(t *testing.T) {
 	var ve *model.ValidationError
 	if !errors.As(err, &ve) || ve.Field != "expected_revision" {
 		t.Fatalf("unlink without a revision must be 422: %v", err)
+	}
+}
+
+func appleSession(id string) model.HealthSession {
+	return model.HealthSession{Source: model.ActivitySourceAppleHealth, ExternalID: id}
+}
+
+func volleyballLog() model.CreateSportActivityRequest {
+	return model.CreateSportActivityRequest{Date: "2026-08-01", SportID: "volleyball", SportName: "Volleyball", DurationMinutes: 92, OperationKey: "log"}
+}
+
+func TestSportActivityServiceCreateWithHealthSessions(t *testing.T) {
+	repo := &sportActivityRepo{}
+	svc := newSportServiceForTest(repo, "America/Los_Angeles")
+	startedAt := "2026-08-01T18:30:00.5-07:00"
+	req := volleyballLog()
+	req.StartedAt = &startedAt
+	req.HealthSessions = []model.HealthSession{appleSession(" ring "), appleSession("watch"), appleSession("ring")}
+	if _, _, err := svc.Create(context.Background(), uuid.New(), req); err != nil {
+		t.Fatal(err)
+	}
+	want := []model.HealthSession{appleSession("ring"), appleSession("watch")}
+	if !slices.Equal(repo.created.HealthSessions, want) {
+		t.Errorf("sessions=%v want trimmed, unique, ordered %v", repo.created.HealthSessions, want)
+	}
+	if wantAt := time.Date(2026, 8, 2, 1, 30, 0, 500_000_000, time.UTC); repo.created.StartedAt == nil || !repo.created.StartedAt.Equal(wantAt) {
+		t.Errorf("started_at=%v want %v", repo.created.StartedAt, wantAt)
+	}
+
+	first := repo.hash
+	req.HealthSessions = []model.HealthSession{appleSession("watch"), appleSession("ring")}
+	if _, _, err := svc.Create(context.Background(), uuid.New(), req); err != nil {
+		t.Fatal(err)
+	}
+	if repo.hash != first {
+		t.Error("the same sessions in another order must hash the same")
+	}
+}
+
+// TestSportActivityServiceCreateHashUnchangedWithoutNewFields pins the hash of
+// a request stored before contract 1.26.0, so a retried import still replays.
+func TestSportActivityServiceCreateHashUnchangedWithoutNewFields(t *testing.T) {
+	repo := &sportActivityRepo{}
+	svc := newSportServiceForTest(repo, "UTC")
+	req := volleyballLog()
+	req.HealthSessions = []model.HealthSession{}
+	if _, _, err := svc.Create(context.Background(), uuid.New(), req); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(`{"date":"2026-08-01","sport_id":"volleyball","sport_name":"Volleyball","duration_minutes":92,"operation_key":"log","source":"manual"}`))
+	if want := hex.EncodeToString(digest[:]); repo.hash != want {
+		t.Errorf("hash=%s want %s", repo.hash, want)
+	}
+}
+
+func TestSportActivityServiceRejectsInvalidHealthSessions(t *testing.T) {
+	external := "hk-1"
+	tests := []struct {
+		name  string
+		edit  func(*model.CreateSportActivityRequest)
+		field string
+	}{
+		{name: "six sessions", field: "health_sessions", edit: func(r *model.CreateSportActivityRequest) {
+			for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+				r.HealthSessions = append(r.HealthSessions, appleSession(id))
+			}
+		}},
+		{name: "blank identity", field: "health_sessions", edit: func(r *model.CreateSportActivityRequest) {
+			r.HealthSessions = []model.HealthSession{appleSession("  ")}
+		}},
+		{name: "long identity", field: "health_sessions", edit: func(r *model.CreateSportActivityRequest) {
+			r.HealthSessions = []model.HealthSession{appleSession(strings.Repeat("x", 129))}
+		}},
+		{name: "manual source", field: "health_sessions", edit: func(r *model.CreateSportActivityRequest) {
+			r.HealthSessions = []model.HealthSession{{Source: model.ActivitySourceManual, ExternalID: "x"}}
+		}},
+		{name: "sessions on an import", field: "health_sessions", edit: func(r *model.CreateSportActivityRequest) {
+			r.Source, r.ExternalID = model.ActivitySourceAppleHealth, &external
+			r.HealthSessions = []model.HealthSession{appleSession("x")}
+		}},
+		{name: "start without an offset", field: "started_at", edit: func(r *model.CreateSportActivityRequest) {
+			value := "2026-08-01T18:30:00"
+			r.StartedAt = &value
+		}},
+		{name: "start in the future", field: "started_at", edit: func(r *model.CreateSportActivityRequest) {
+			value := "2026-08-03T01:30:01Z"
+			r.StartedAt = &value
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repo := &sportActivityRepo{}
+			req := volleyballLog()
+			test.edit(&req)
+			_, _, err := newSportServiceForTest(repo, "UTC").Create(context.Background(), uuid.New(), req)
+			var validation *model.ValidationError
+			if !errors.As(err, &validation) || validation.Field != test.field {
+				t.Fatalf("error=%v want a validation error on %s", err, test.field)
+			}
+			if repo.created != nil {
+				t.Error("nothing may be written")
+			}
+		})
+	}
+}
+
+func TestSportActivityServiceSetHealthSessions(t *testing.T) {
+	repo := &sportActivityRepo{}
+	svc := newSportServiceForTest(repo, "UTC")
+	id := uuid.New()
+	var validation *model.ValidationError
+	for name, sessions := range map[string][]model.HealthSession{"missing": nil, "blank": {appleSession("")}} {
+		if _, err := svc.SetHealthSessions(context.Background(), uuid.New(), id, model.SetHealthSessionsRequest{HealthSessions: sessions}); !errors.As(err, &validation) {
+			t.Errorf("%s: error=%v want validation", name, err)
+		}
+	}
+	if _, err := svc.SetHealthSessions(context.Background(), uuid.New(), id, model.SetHealthSessionsRequest{HealthSessions: []model.HealthSession{appleSession(" a ")}}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(repo.sessions, []model.HealthSession{appleSession("a")}) {
+		t.Errorf("sessions=%v", repo.sessions)
+	}
+	if _, err := svc.SetHealthSessions(context.Background(), uuid.New(), id, model.SetHealthSessionsRequest{HealthSessions: []model.HealthSession{}}); err != nil || len(repo.sessions) != 0 {
+		t.Errorf("an empty list must detach every session: sessions=%v error=%v", repo.sessions, err)
+	}
+}
+
+func TestSportActivityServiceDeleteUsesProfileCivilDate(t *testing.T) {
+	repo := &sportActivityRepo{}
+	if err := newSportServiceForTest(repo, "America/Los_Angeles").Delete(context.Background(), uuid.New(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if repo.deletedOn != "2026-08-02" || repo.timezone != "America/Los_Angeles" {
+		t.Errorf("today=%s timezone=%s", repo.deletedOn, repo.timezone)
+	}
+	if err := newSportServiceForTest(repo, "Not/AZone").Delete(context.Background(), uuid.New(), uuid.New()); err == nil {
+		t.Error("an invalid saved timezone must be refused")
+	}
+	svc := &sportActivityService{activities: repo, profiles: sportProfileRepo{err: errors.New("down")}, now: time.Now}
+	if err := svc.Delete(context.Background(), uuid.New(), uuid.New()); err == nil {
+		t.Error("a profile failure must be returned")
 	}
 }

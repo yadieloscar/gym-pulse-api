@@ -1,6 +1,6 @@
 # Feature Specification: Log a sport from Apple Health
 
-**Feature Branch**: `spec/link-health-sport`
+**Feature Branch**: `feat/046-log-sport-from-health`
 
 **Feature ID**: `gympulse-log-sport-from-health`
 
@@ -8,7 +8,7 @@
 
 **Created**: 2026-12-15
 
-**Status**: Draft. Waits for the owner's answers to Q1 and Q2 in the app sibling; neither changes this specification. Nothing is built.
+**Status**: Approved 2026-12-15 (the owner picked option B in the app sibling). Built as contract 1.26.0, migration 061; not deployed.
 
 **Input**: Owner, 2026-12-15: "I played volleyball and now I want to log a sport in the past and link the session" (the session their watch recorded in Apple Health).
 
@@ -69,7 +69,7 @@ Governing rules: workspace `docs/PRODUCT.md`, and spec 004 with Amendment A2 (an
 - Two requests for the same identity at once: one log has it; the other answers 409.
 - A session identity is 1 to 128 characters after trimming; duplicates within a request are treated as one.
 - A `started_at` without an offset, or later than now, is rejected with 422. It need not fall on `date`: the athlete may correct the date.
-- Detaching a session that is not attached answers as if it had worked, so a retry is safe.
+- A change to an existing log sends the whole list of its sessions, so a retry is safe and `[]` detaches them all.
 - A sauna with a session attached still earns nothing (spec 004 A1).
 - An attached import never completes a planned session by itself later.
 - Deleting an account removes attachments with everything else. The data export lists each log's sessions and does not list an attached import twice.

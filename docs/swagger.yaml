@@ -1095,6 +1095,12 @@ definitions:
         type: integer
       energy_kcal:
         type: integer
+      health_session_ids:
+        description: HealthSessionIDs are the Apple Health sessions attached to this
+          log.
+        items:
+          type: string
+        type: array
       id:
         type: string
       notes:
@@ -1108,6 +1114,9 @@ definitions:
       sport_id:
         type: string
       sport_name:
+        type: string
+      started_at:
+        description: StartedAt is when the sport began, when known.
         type: string
     type: object
   model.ExportTemplate:
