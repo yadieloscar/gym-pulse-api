@@ -308,8 +308,9 @@ var (
 )
 
 // Source: Plotkin 2022 (adding load or reps works equally when effort is high);
-// the draft stays static (PRODUCT.md) and only says how to progress.
-const progressionLine = "Add a rep each week until you reach the top of the range, then add a little load."
+// the draft only says how to progress. The wording is the rule the app proposes
+// weekly changes by (app spec 077), so the athlete reads one rule.
+const progressionLine = "When you do every set two workouts in a row, add a rep. At the top of the range, add a little load."
 
 func focusAreaOf(muscleGroup string) string {
 	switch muscleGroup {

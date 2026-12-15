@@ -47,7 +47,7 @@ func TestExportHandler_ExportJSON(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"schema_version", "exported_at", "profile", "settings", "training_profile", "workouts", "templates", "sport_activities", "body_weights", "nutrition", "knee_kit_days", "exercise_notes"} {
+	for _, key := range []string{"schema_version", "exported_at", "profile", "settings", "training_profile", "workouts", "templates", "sport_activities", "body_weights", "nutrition", "knee_kit_days", "exercise_notes", "weekly_changes"} {
 		if _, ok := body[key]; !ok {
 			t.Errorf("missing top-level %q", key)
 		}

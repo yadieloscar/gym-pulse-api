@@ -8,7 +8,7 @@
 
 **Created**: 2026-12-15
 
-**Status**: Draft. Waiting for the owner's answers in the app spec (Q1 to Q3). Nothing is built.
+**Status**: Approved 2026-12-15 (layout A, two full workouts, rules on the phone). Part 1 in build.
 
 **Input**: the app proposes changes to the coming week and the athlete accepts or skips each one.
 The app works the proposals out on the phone, because readiness and strain never leave it. The API
@@ -47,16 +47,18 @@ Additive. Contract number and migration are the next free ones when built: spec 
   "operation_key": "weekly-2026-12-21-ab12", "week_start": "2026-12-21",
   "changes": [{
     "kind": "lift_target", "answer": "accepted",
-    "program_workout_id": "<uuid>", "program_exercise_id": "<uuid>",
+    "program_exercise_id": "<uuid>",
     "from": { "target_reps": 5, "target_weight": null },
     "to":   { "target_reps": 5, "target_weight": 190 }
   }]
 }
 ```
 
-Response 201: `{ "changes": [WeeklyChange], "scheduled_workouts": [ScheduledWorkout] }`, where a
-`WeeklyChange` has `id`, the fields above, `exercise_name`, `status` (`accepted`, `skipped`,
-`undone`), `revision`, `created_at`, and `updated_at`, and the workouts are those that changed.
+Response 201: `{ "weekly_changes": [WeeklyChange] }`, where a `WeeklyChange` has `id`, `week_start`,
+`kind`, `status` (`accepted`, `skipped`, `undone`), `program_workout_id`, `program_exercise_id`,
+`catalog_id`, `exercise_name`, `from`, `to`, `revision`, `created_at`, and `updated_at`. The client
+reads the schedule and the program again after a change; repeating them here would cost two more
+database trips per workout.
 
 ### `GET /api/v1/weekly-changes?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
@@ -65,8 +67,7 @@ Both bounds required, at most 366 days.
 
 ### `POST /api/v1/weekly-changes/{id}/undo`
 
-`{ "operation_key": "...", "expected_revision": 1 }`. Response 200: the change and the workouts that
-were put back.
+`{ "operation_key": "...", "expected_revision": 1 }`. Response 200: the change, now `undone`.
 
 ## Requirements
 
@@ -75,24 +76,28 @@ were put back.
 - **FR-002**: `week_start` MUST be the Monday of the current or next week in the training timezone.
 - **FR-003**: Accepting MUST change, in one transaction, the unchecked sets of that exercise in the
   week's `planned`, unstarted workouts dated today or later, and raise each workout's `revision`.
-- **FR-004**: A set whose target differs from `from` was edited by the athlete. The request MUST then
+- **FR-004**: `from` MUST equal the program exercise and every open set of it in the week's unstarted
+  workouts. A difference means the athlete edited the program or one date. The request MUST then
   change nothing and answer `409 WEEKLY_CHANGE_CONFLICT` with `details.reason: "target_changed"`.
-- **FR-005**: When no unstarted workout of the week holds the exercise, the answer MUST be the same
-  409 with `details.reason: "already_started"`.
+- **FR-005**: The answer MUST be the same 409 with `already_started` when a workout of the week with
+  the exercise has started, and with `not_planned` when no unstarted workout of the week holds it.
 - **FR-006**: The program exercise MUST take the new weight only if it has one, and the new reps when
-  they differ. The program's `revision` increases when it changes, and no other week's one-date edit
-  is overwritten.
-- **FR-007**: A program save that re-lays a unit MUST apply the week's accepted changes again for an
-  exercise that is still in that unit with the `from` values, matched by catalog id, else by name.
+  they differ. The program's `revision` increases when it changes. Workouts of later weeks that are
+  already laid out MUST follow the program, except sets whose target the athlete edited.
+- **FR-007**: A program save that rewrites a unit gives its exercises new ids. The week's answers MUST
+  follow the exercise (same unit, then catalog id, else name), and an accepted weight the program
+  does not hold MUST be applied to the week's workouts again when the reps are still the accepted ones.
 - **FR-008**: Undo MUST restore the earlier values in unstarted workouts and in the program, only
-  where the value is still the one this change wrote. Once a workout of the week with the exercise
-  has started: 409 with `already_started`.
+  where the value is still the one this change wrote. 409 with `already_started` once a workout of
+  the week with the exercise has started, `not_planned` when the exercise left the program, and
+  `week_over` after the week.
 - **FR-009**: One answer per exercise, unit, and week. A second one is 409 with `already_answered`,
   except after an undo, when the exercise may be answered again.
-- **FR-010**: `target_weight` MUST be above 0 and `target_reps` 1 to 100. The API MUST refuse a weight
-  change above 25% as a guard against a broken client. It is not a training rule.
+- **FR-010**: `target_weight` MUST be above 0 or null and `target_reps` 1 to 100. `to` MUST differ from
+  `from` and MUST NOT remove a weight. The API MUST refuse a weight change above both 25% and 10
+  units as a guard against a broken client. It is not a training rule.
 - **FR-011**: The engine's progression line for new drafts MUST read: "When you do every set two
-  workouts in a row, add a rep. At the top of the range, add a little weight." Saved programs keep
+  workouts in a row, add a rep. At the top of the range, add a little load." Saved programs keep
   their text.
 - **FR-012**: The same key and body MUST replay the stored answer. The same key with another body is
   `409 IDEMPOTENCY_CONFLICT`. Body key and header must match.

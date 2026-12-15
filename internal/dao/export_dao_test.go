@@ -24,6 +24,7 @@ func TestExportDAOReadsOneOwnedReadOnlySnapshot(t *testing.T) {
 		"uf.user_id = fe.user_id",
 		"FROM knee_kit_days WHERE user_id=$1 ORDER BY date",
 		"FROM exercise_notes WHERE user_id=$1 ORDER BY exercise_key",
+		"FROM weekly_changes WHERE user_id=$1 ORDER BY week_start",
 		"WHERE sm.user_id=$1",
 		"uf.user_id = sm.user_id",
 	} {

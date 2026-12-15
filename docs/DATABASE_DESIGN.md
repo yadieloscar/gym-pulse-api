@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **48 tables and 511 supported columns**. For the Supabase-managed
+The current inventory contains **49 tables and 527 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -107,6 +107,8 @@ erDiagram
     AUTH_USERS ||--o{ PLAN_OVERRIDES : owns
     AUTH_USERS ||--o{ SPORT_ACTIVITIES : owns
     AUTH_USERS ||--o{ CRITERIA_TRAINING_BLOCKS : owns
+    AUTH_USERS ||--o{ WEEKLY_CHANGES : owns
+    PROGRAM_EXERCISES o|--o{ WEEKLY_CHANGES : association
     PROGRAMS o|--o{ CRITERIA_TRAINING_BLOCKS : association
     CRITERIA_TRAINING_BLOCKS ||--o{ CRITERIA_TRAINING_STAGES : contains
     CRITERIA_TRAINING_BLOCKS ||--o{ CRITERIA_TRAINING_EXPOSURES : records
@@ -1504,6 +1506,40 @@ policies and existing Data API roles have table privileges revoked.
 
 **Migration source**: 052.
 
+### Table: `public.weekly_changes`
+
+**Purpose**: The athlete's answer to one change the app proposed for a week, such as "Back squat 185 to 190". One row per answer, so an undo knows the earlier target and another device does not offer the change again. It holds no reason, score, or Apple Health value.
+
+| Column | Type | Null/default | Meaning | Sensitivity |
+|---|---|---|---|---|
+| `id` | `uuid` | not null; `gen_random_uuid()` | Resource identity | Operational |
+| `user_id` | `uuid` | not null | Authenticated owner | Account |
+| `week_start` | `date` | not null | Monday of the week the change is for | Health |
+| `kind` | `text` | not null | What changes; only `lift_target` | Operational |
+| `status` | `text` | not null | `accepted`, `skipped`, or `undone` | Health |
+| `program_workout_id` | `uuid` | nullable | The unit that held the exercise | Operational |
+| `program_exercise_id` | `uuid` | nullable | The program exercise the change is about | Operational |
+| `catalog_id` | `uuid` | nullable | Catalog exercise at answer time | Operational |
+| `exercise_name` | `text` | not null | Snapshot of the exercise's name | Health |
+| `from_reps` | `integer` | not null | Target reps before | Health |
+| `from_weight` | `numeric(9,2)` | nullable | Target weight before, in the athlete's unit | Health |
+| `to_reps` | `integer` | not null | Target reps proposed | Health |
+| `to_weight` | `numeric(9,2)` | nullable | Target weight proposed | Health |
+| `revision` | `bigint` | not null; `1` | Optimistic revision | Operational |
+| `created_at` | `timestamptz` | not null; `now()` | When the athlete answered | Operational |
+| `updated_at` | `timestamptz` | not null; `now()` | Latest mutation instant | Operational |
+
+**Current constraints and indexes**
+
+- PK `id`; FK `user_id → auth.users(id) ON DELETE CASCADE`; `program_workout_id → program_workouts(id)`, `program_exercise_id → program_exercises(id)`, and `catalog_id → exercise_catalog(id)`, all `ON DELETE SET NULL`. Same-owner program references are checked in DAO SQL.
+- Checks: `week_start` is a Monday; `kind = 'lift_target'`; `status` in the three values; reps 1–100; a weight is null or above 0; revision positive. "Current or next week" and the limit on one step depend on the request and are enforced by the API.
+- Unique `idx_weekly_changes_one_answer(user_id, week_start, program_exercise_id) WHERE status <> 'undone'`: one answer per exercise and week, which may be given again after an undo.
+- `idx_weekly_changes_user_week(user_id, week_start, created_at)` for the owner's range read; `idx_weekly_changes_program_workout` and `idx_weekly_changes_program_exercise` for the set-null lookups when program rows are deleted.
+
+**Ownership/lifecycle**: Private to the authenticated owner. Inserted and undone under the `program:` then `schedule:` locks, in the same transaction as the targets they write. A program save that rewrites a unit deletes its exercise rows and so clears `program_exercise_id`; the same transaction points the answers of the running week at the new rows. A row is never deleted on its own. Removed with the account. RLS, Data API revocation, and runtime-role provisioning through `gym_pulse_private.secure_table`.
+
+**Migration source**: 062.
+
 ### Table: `public.criteria_training_blocks`
 
 **Purpose**: Owner-scoped athlete-authored block, optionally associated with an owned program without changing its schedule.
@@ -1656,11 +1692,12 @@ The count is derived from the final state after migration 041, not the sum of ev
 
 | Parent | Child/reference | Delete action | Historical effect |
 |---|---|---|---|
-| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes`, `sport_activity_health_sessions` | Cascade | Removes all application-owned data |
+| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes`, `weekly_changes`, `sport_activity_health_sessions` | Cascade | Removes all application-owned data |
 | `food_catalog` | `food_entries`, `saved_meal_items` | Restrict | Catalog rows are never deleted; entries and meal items keep their reference |
 | `user_foods` | `food_entries` | Restrict | Own foods are archived, never deleted |
 | `user_foods` | `saved_meal_items` | No action, deferred | A held own food cannot be deleted on its own; the identity cascade removes meal and food together |
 | `saved_meals` | `saved_meal_items` | Cascade | Removes the meal's composition; logged entries are untouched |
+| `program_workouts`, `program_exercises`, `exercise_catalog` | `weekly_changes` | Set null | Keeps the athlete's answer as history without its program or catalog link |
 | `workout_templates` | `exercises` | Cascade | Removes mutable template composition |
 | `workout_templates` | `day_logs`, `weekly_plans`, `plan_overrides` | Set null | Keeps log/plan row but loses template provenance |
 | `exercises` | `exercise_overrides` | Cascade | Removes legacy aggregate detail |
@@ -1741,6 +1778,7 @@ snapshot; `set_logs` is the preferred per-set history.
 | Stretch library | `stretch_libraries`, idempotency | Owner read by primary key; nothing else reads it | Athlete-authored revisioned document; never counted, bundled catalog stays in the app |
 | Exercise notes | `exercise_notes` | Owner list of every note; only the data export also reads it | Idempotent by owner and exercise key, last write wins; never counted |
 | Weeks off | `weeks_off`, `scheduled_workouts` resolution | Owner list by week range; finalization checks the workout's week | Idempotent by week; never counted; a week off skips untouched workouts instead of leaving misses |
+| Weekly changes | `weekly_changes`, `scheduled_sets`, `program_exercises`, idempotency | Owner list by week range; the data export also reads it | Athlete's answers to proposed targets; the API holds no rule and no health value; an accepted one writes plan targets, never a log |
 | Workout imports | `workout_imports`, `day_logs`, `set_logs` | Owner list, commit, delete; imported days read as ordinary day logs | Write-once batch owning the day logs it created |
 | Knee Kit days | `knee_kit_days`, idempotency | Owner range list oldest first and whole-day replacement; only the data export also reads it | Authoritative revisioned per-day fact; never counted, no guidance computed |
 | Nutrition | `nutrition_days`, `nutrition_targets` | Days in range plus the targets that applied | Authoritative revisioned per-day totals and target history |
@@ -1799,6 +1837,7 @@ snapshot; `set_logs` is the preferred per-set history.
 | `workout_imports` | `ux_workout_imports_user_operation(user_id, operation_key)` unique | Commit retry identity |
 | `workout_imports` | `idx_workout_imports_user_created(user_id, created_at DESC, id DESC)` | Owner list newest first |
 | `day_logs` | `idx_day_logs_import(import_id) WHERE import_id IS NOT NULL` | Import removal |
+| `weekly_changes` | `idx_weekly_changes_one_answer` unique (partial), `idx_weekly_changes_user_week(user_id, week_start, created_at)`, two program reference indexes | One open answer per exercise and week; week-range read; set-null lookups |
 | `knee_kit_days` | `ux_knee_kit_days_user_date(user_id, date)` unique | One record per athlete and date; oldest-first range read |
 | `nutrition_days` | `ux_nutrition_days_user_date(user_id, date)` unique | One day per athlete and date; oldest-first range read |
 | `nutrition_targets` | `ux_nutrition_targets_user_effective(user_id, effective_from)` unique | One target per effective date; current-target lookup and range read |
@@ -2517,6 +2556,7 @@ Report one of:
 | 058 | Data only, no schema change. Removes the `day_participation` credit a sauna (an unlinked `other` activity named "Sauna") gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
 | 059 | Data only, no schema change. Removes the `day_participation` credit an unlinked Apple Health import (`source` `apple_health`, no `scheduled_workout_id`) gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
 | 061 | `sport_activity_health_sessions` (the Apple Health sessions attached to a sport log), `secure_table` provisioning; `sport_activities.started_at` (nullable). Additive; no row rewritten and no credit changed |
+| 062 | `weekly_changes` (the athlete's accepted, skipped, and undone answers to a week's proposed targets), checks, one-answer unique index, `secure_table` provisioning. Additive; no row rewritten |
 
 ## 19. Decision summary
 

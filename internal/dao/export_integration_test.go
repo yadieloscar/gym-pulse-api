@@ -105,6 +105,9 @@ func (f *exportFixture) seedAthlete(t *testing.T, marker string) uuid.UUID {
 		{sql: `INSERT INTO exercise_notes (user_id, exercise_key, exercise_name, note)
 			VALUES ($1, 'leg press', 'Leg press', $2), ($1, 'bench press', 'Bench press', 'narrow grip')`,
 			args: []any{userID, marker + " seat height 4"}},
+		{sql: `INSERT INTO weekly_changes (user_id, week_start, kind, status, exercise_name, from_reps, from_weight, to_reps, to_weight)
+			VALUES ($1, '2026-02-09', 'lift_target', 'accepted', $2, 5, 185, 5, 190), ($1, '2026-02-02', 'lift_target', 'skipped', 'Row', 8, NULL, 8, 55)`,
+			args: []any{userID, marker + " squat"}},
 	}
 	for _, step := range steps {
 		args := make([]any, len(step.args))
@@ -202,6 +205,11 @@ func TestExportReadsEveryOwnedSectionAndNothingElse(t *testing.T) {
 	if len(e) != 2 || e[0].ExerciseName != "Bench press" || e[0].Note != "narrow grip" || e[1].Note != "mine seat height 4" || e[1].UpdatedAt.IsZero() {
 		t.Errorf("exercise notes = %+v", e)
 	}
+	c := got.WeeklyChanges
+	if len(c) != 2 || c[0].WeekStart != "2026-02-02" || c[0].Status != "skipped" || c[0].From.TargetWeight != nil ||
+		c[1].ExerciseName != "mine squat" || *c[1].From.TargetWeight != 185 || *c[1].To.TargetWeight != 190 || c[1].UpdatedAt.IsZero() {
+		t.Errorf("weekly changes = %+v", c)
+	}
 	if !got.ExportedAt.Equal(exportedAt) {
 		t.Errorf("exported_at = %v", got.ExportedAt)
 	}
@@ -220,7 +228,7 @@ func TestExportOfNewAthleteIsEmptyArrays(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(got)
-	for _, want := range []string{`"profile":null`, `"workouts":[]`, `"templates":[]`, `"food_entries":[]`, `"own_foods":[]`, `"saved_meals":[]`, `"knee_kit_days":[]`, `"exercise_notes":[]`} {
+	for _, want := range []string{`"profile":null`, `"workouts":[]`, `"templates":[]`, `"food_entries":[]`, `"own_foods":[]`, `"saved_meals":[]`, `"knee_kit_days":[]`, `"exercise_notes":[]`, `"weekly_changes":[]`} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("missing %s in %s", want, body)
 		}

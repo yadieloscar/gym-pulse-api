@@ -26,6 +26,7 @@ type DataExport struct {
 	Nutrition       ExportNutrition        `json:"nutrition"`
 	KneeKitDays     []ExportKneeKitDay     `json:"knee_kit_days"`
 	ExerciseNotes   []ExportExerciseNote   `json:"exercise_notes"`
+	WeeklyChanges   []ExportWeeklyChange   `json:"weekly_changes"`
 }
 
 // ExportProfile is the athlete's own profile; absent until it is created.
@@ -257,6 +258,17 @@ type ExportKneeKitDay struct {
 	Limping        bool     `json:"limping"`
 }
 
+// ExportWeeklyChange is the athlete's answer to one change proposed for a week.
+type ExportWeeklyChange struct {
+	WeekStart    string     `json:"week_start"`
+	ExerciseName string     `json:"exercise_name"`
+	Status       string     `json:"status"`
+	From         LiftTarget `json:"from"`
+	To           LiftTarget `json:"to"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
 // ExportExerciseNote is the athlete's private note for one exercise.
 type ExportExerciseNote struct {
 	ExerciseName string    `json:"exercise_name"`
@@ -282,5 +294,6 @@ func NewDataExport(exportedAt time.Time) *DataExport {
 		},
 		KneeKitDays:   []ExportKneeKitDay{},
 		ExerciseNotes: []ExportExerciseNote{},
+		WeeklyChanges: []ExportWeeklyChange{},
 	}
 }
