@@ -405,7 +405,7 @@ func TestLogHandler_LiftRecords(t *testing.T) {
 			return []model.LiftRecord{{
 				Name: "Pull-up", Names: []string{"pull-up"}, Kind: model.RecordReps,
 				Record: model.RecordSet{Reps: &reps, Date: "2026-12-08", ScheduledWorkoutID: &workoutID},
-				Weeks:  []model.ProgressionWeek{},
+				Weeks:  []model.LiftWeek{},
 			}}, nil
 		}}
 		rec := httptest.NewRecorder()

@@ -256,12 +256,25 @@ func TestReduceLiftRecords_Weeks(t *testing.T) {
 		liftRow{date: "2026-12-09", name: "bench", weight: 185, reps: 5}.best(), // a tie keeps Monday
 		liftRow{date: "2026-12-10", name: "bench", reps: 20}.best(),
 	}, time.Date(2026, 11, 23, 9, 30, 0, 0, time.UTC))
-	want := []model.ProgressionWeek{
-		{WeekStart: "2026-11-23", MaxWeight: 180, MaxWeightReps: 5, Date: "2026-11-29"},
-		{WeekStart: "2026-12-07", MaxWeight: 185, MaxWeightReps: 5, Date: "2026-12-07"},
+	week := func(start, date string, weight float64) model.LiftWeek {
+		reps := 5
+		return model.LiftWeek{WeekStart: start, RecordSet: model.RecordSet{Weight: &weight, Reps: &reps, Date: date}}
 	}
+	want := []model.LiftWeek{week("2026-11-23", "2026-11-29", 180), week("2026-12-07", "2026-12-07", 185)}
 	if !reflect.DeepEqual(got[0].Weeks, want) {
 		t.Errorf("weeks = %+v, want %+v", got[0].Weeks, want)
+	}
+}
+
+func TestReduceLiftRecords_WeeksWithoutWeight(t *testing.T) {
+	got := reduceLiftRecords([]model.LiftWorkoutBest{
+		liftRow{date: "2026-11-23", name: "pull-up", reps: 10}.best(),
+		liftRow{date: "2026-12-07", name: "pull-up", reps: 11}.best(),
+		liftRow{date: "2026-12-09", name: "pull-up", reps: 12}.best(),
+	}, time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC))
+	weeks := got[0].Weeks
+	if len(weeks) != 2 || *weeks[0].Reps != 10 || *weeks[1].Reps != 12 || weeks[1].Date != "2026-12-09" || weeks[0].Weight != nil {
+		t.Errorf("weeks = %+v, want 10 then 12 reps", weeks)
 	}
 }
 

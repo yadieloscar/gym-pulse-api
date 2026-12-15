@@ -216,10 +216,10 @@ func (h *LogHandler) ExerciseProgression(w http.ResponseWriter, r *http.Request)
 
 // LiftRecords godoc
 // @Summary     The record of every lift
-// @Description Returns the best set of every strength lift the athlete has done, across planned, off-plan, and imported workouts: the heaviest set, or the most reps or longest time for a lift never done with weight. Never an estimate. Each has the set it replaced, the best set from any other workout, and the weekly heaviest sets of the last N weeks.
+// @Description Returns the best set of every strength lift the athlete has done, across planned, off-plan, and imported workouts: the heaviest set, or the most reps or longest time for a lift never done with weight. Never an estimate. Each has the set it replaced, the best set from any other workout, and the best set of each of the last N weeks.
 // @Tags        logs
 // @Produce     json
-// @Param       weeks query int false "Number of weeks of weekly heaviest sets, 1 to 52 (default 12)"
+// @Param       weeks query int false "Number of weeks of weekly best sets, 1 to 52 (default 12)"
 // @Success     200 {array}  model.LiftRecord
 // @Failure     401 {object} map[string]string
 // @Failure     422 {object} map[string]string

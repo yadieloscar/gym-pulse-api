@@ -2495,8 +2495,9 @@ only, so they miss planned sets, and sets whose saved workout was edited later.
   or `null`. A client judging a planned workout whose sets may already be
   stored compares with `other_best` when `record.scheduled_workout_id` is that
   workout, and with `record` otherwise.
-- `weeks` are the weekly heaviest sets, as in `/exercises/progression`, and
-  `[]` unless `kind` is `weight`.
+- `weeks` are the best sets of each week in the window, measured by `kind`,
+  oldest first; a week without one is left out. Each is the `record` shape plus
+  `week_start` (the Monday).
 - Sets of one catalog exercise are one lift, whatever name they were logged
   under. A set with no catalog exercise joins the one its name is used for;
   when that name is used for two, or for none, the name is the lift.
@@ -2511,7 +2512,7 @@ only, so they miss planned sets, and sets whose saved workout was edited later.
     "record": { "weight": 190, "reps": 3, "duration_seconds": null, "date": "2026-12-08", "scheduled_workout_id": "uuid" },
     "previous": { "weight": 185, "reps": 5, "duration_seconds": null, "date": "2026-12-01", "scheduled_workout_id": null },
     "other_best": { "weight": 185, "reps": 5, "duration_seconds": null, "date": "2026-12-01", "scheduled_workout_id": null },
-    "weeks": [ { "week_start": "2026-12-07", "max_weight": 190, "max_weight_reps": 3, "date": "2026-12-08" } ] }
+    "weeks": [ { "week_start": "2026-12-07", "weight": 190, "reps": 3, "duration_seconds": null, "date": "2026-12-08", "scheduled_workout_id": "uuid" } ] }
 ]
 ```
 A server older than 1.27.0 does not have this route and answers 404 without the

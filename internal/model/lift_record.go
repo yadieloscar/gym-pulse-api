@@ -43,9 +43,15 @@ type LiftRecord struct {
 	// OtherBest is the best set from any other workout, before or after. A
 	// client comparing the record's own workout uses it in place of Record.
 	OtherBest *RecordSet `json:"other_best"`
-	// Weeks are the weekly heaviest sets in the requested window, oldest
-	// first. Empty unless Kind is weight.
-	Weeks []ProgressionWeek `json:"weeks"`
+	// Weeks are the best sets of each week in the requested window, by Kind,
+	// oldest first. A week without one is left out.
+	Weeks []LiftWeek `json:"weeks"`
+}
+
+// LiftWeek is a lift's best set in one Monday-start week.
+type LiftWeek struct {
+	WeekStart string `json:"week_start"`
+	RecordSet
 }
 
 // LiftWorkoutBest is the best of one lift's countable sets in one workout,

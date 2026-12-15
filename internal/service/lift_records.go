@@ -13,7 +13,7 @@ import (
 
 // LiftRecords returns the record of every strength lift the athlete has done,
 // newest record first, from planned, off-plan, and imported workouts alike.
-// Each weighted lift also carries its heaviest set per week for the current
+// Each lift also carries its best set per week for the current
 // week and the weeks-1 before it, the window of ExerciseProgression.
 func (s *logService) LiftRecords(ctx context.Context, userID uuid.UUID, weeksParam string) ([]model.LiftRecord, error) {
 	weeks, err := parseProgressionWeeks(weeksParam)
@@ -124,7 +124,7 @@ func (l *lift) record(since string) (model.LiftRecord, bool) {
 		Names:     l.names,
 		Kind:      kind,
 		Record:    recordSet(kind, *holder),
-		Weeks:     []model.ProgressionWeek{},
+		Weeks:     l.weeks(kind, since),
 	}
 	if b := l.best(kind, func(b model.LiftWorkoutBest) bool { return b.Date < holder.Date }); b != nil {
 		set := recordSet(kind, *b)
@@ -133,9 +133,6 @@ func (l *lift) record(since string) (model.LiftRecord, bool) {
 	if b := l.best(kind, func(b model.LiftWorkoutBest) bool { return b.WorkoutID != holder.WorkoutID }); b != nil {
 		set := recordSet(kind, *b)
 		record.OtherBest = &set
-	}
-	if kind == model.RecordWeight {
-		record.Weeks = l.weeks(since)
 	}
 	return record, true
 }
@@ -153,28 +150,25 @@ func (l *lift) best(kind model.RecordKind, keep func(model.LiftWorkoutBest) bool
 	return best
 }
 
-// weeks returns the heaviest set of each Monday-start week from since on.
-func (l *lift) weeks(since string) []model.ProgressionWeek {
-	weeks := []model.ProgressionWeek{}
+// weeks returns the best set of each Monday-start week from since on.
+func (l *lift) weeks(kind model.RecordKind, since string) []model.LiftWeek {
+	weeks := []model.LiftWeek{}
 	var held *model.LiftWorkoutBest
 	for i := range l.bests {
 		b := &l.bests[i]
-		if b.Weight == nil || b.Date < since {
+		if !measured(kind, *b) || b.Date < since {
 			continue
 		}
 		day, err := time.Parse(time.DateOnly, b.Date)
 		if err != nil {
 			continue
 		}
-		week := model.ProgressionWeek{
-			WeekStart: model.MondayOfWeek(day).Format(time.DateOnly),
-			MaxWeight: *b.Weight, MaxWeightReps: *b.WeightReps, Date: b.Date,
-		}
+		week := model.LiftWeek{WeekStart: model.MondayOfWeek(day).Format(time.DateOnly), RecordSet: recordSet(kind, *b)}
 		switch last := len(weeks) - 1; {
 		case last < 0 || weeks[last].WeekStart != week.WeekStart:
 			weeks = append(weeks, week)
 			held = b
-		case better(model.RecordWeight, *b, *held):
+		case better(kind, *b, *held):
 			weeks[last] = week
 			held = b
 		}
