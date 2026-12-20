@@ -1015,21 +1015,16 @@ func (r *trainingMutationDAO) beginScheduleMutation(ctx context.Context, userID 
 	return tx, nil
 }
 
+// loadScheduledWorkout reads one scheduled workout with its required and extra
+// sets in one round trip.
 func loadScheduledWorkout(ctx context.Context, tx pgx.Tx, userID, workoutID uuid.UUID) (*model.ScheduledWorkout, error) {
-	workout := &model.ScheduledWorkout{}
-	err := scanScheduledWorkout(tx.QueryRow(ctx, `
+	batch := &pgx.Batch{}
+	batch.Queue(`
 		SELECT `+scheduledWorkoutColumns+`
 		FROM scheduled_workouts sw
 		`+scheduledWorkoutJoin+`
-		WHERE sw.id=$1 AND sw.user_id=$2`, workoutID, userID), workout)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, &model.NotFoundError{Message: "scheduled workout not found"}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("loading scheduled workout: %w", err)
-	}
-
-	rows, err := tx.Query(ctx, `
+		WHERE sw.id=$1 AND sw.user_id=$2`, workoutID, userID)
+	batch.Queue(`
 		SELECT ss.id, ss.program_exercise_id, ss.catalog_id, ss.exercise_name,
 		       ss.exercise_category, ss.exercise_modality, ss.exercise_order,
 		       ss.set_index, ss.target_reps, ss.target_weight,
@@ -1047,7 +1042,40 @@ func loadScheduledWorkout(ctx context.Context, tx pgx.Tx, userID, workoutID uuid
 			LIMIT 1
 		) sl ON true
 		WHERE ss.scheduled_workout_id=$2
-		ORDER BY ss.exercise_order, ss.set_index`, userID, workout.ID)
+		ORDER BY ss.exercise_order, ss.set_index`, userID, workoutID)
+	batch.Queue(`
+		SELECT sl.id, sl.scheduled_set_id, sl.exercise_id, sl.is_extra,
+		       sl.exercise_name, sl.exercise_category, sl.exercise_modality,
+		       sl.set_index, sl.target_reps, sl.target_weight, sl.actual_reps,
+		       sl.actual_weight, sl.duration_seconds, sl.completed,
+		       sl.operation_key, sl.revision
+		FROM set_logs sl
+		JOIN workout_sessions ws ON ws.id=sl.workout_session_id AND ws.user_id=$1
+		WHERE ws.scheduled_workout_id=$2 AND sl.is_extra=true
+		ORDER BY ws.created_at, sl.logged_at`, userID, workoutID)
+	results := tx.SendBatch(ctx, batch)
+	workout, err := readScheduledWorkout(results)
+	if closeErr := results.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("loading scheduled workout: %w", closeErr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return workout, nil
+}
+
+// readScheduledWorkout reads the results loadScheduledWorkout queued.
+func readScheduledWorkout(results pgx.BatchResults) (*model.ScheduledWorkout, error) {
+	workout := &model.ScheduledWorkout{}
+	err := scanScheduledWorkout(results.QueryRow(), workout)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &model.NotFoundError{Message: "scheduled workout not found"}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("loading scheduled workout: %w", err)
+	}
+
+	rows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("loading scheduled sets: %w", err)
 	}
@@ -1067,22 +1095,12 @@ func loadScheduledWorkout(ctx context.Context, tx pgx.Tx, userID, workoutID uuid
 		}
 		workout.RequiredSets = append(workout.RequiredSets, set)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, fmt.Errorf("iterating scheduled sets: %w", err)
 	}
-	rows.Close()
 
-	extraRows, err := tx.Query(ctx, `
-		SELECT sl.id, sl.scheduled_set_id, sl.exercise_id, sl.is_extra,
-		       sl.exercise_name, sl.exercise_category, sl.exercise_modality,
-		       sl.set_index, sl.target_reps, sl.target_weight, sl.actual_reps,
-		       sl.actual_weight, sl.duration_seconds, sl.completed,
-		       sl.operation_key, sl.revision
-		FROM set_logs sl
-		JOIN workout_sessions ws ON ws.id=sl.workout_session_id AND ws.user_id=$1
-		WHERE ws.scheduled_workout_id=$2 AND sl.is_extra=true
-		ORDER BY ws.created_at, sl.logged_at`, userID, workout.ID)
+	extraRows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("loading extra sets: %w", err)
 	}
