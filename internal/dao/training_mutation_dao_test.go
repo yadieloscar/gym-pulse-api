@@ -252,7 +252,7 @@ func TestScheduledUnitsCarryKindThroughReadsWritesAndOutcomes(t *testing.T) {
 			t.Errorf("scheduledOutcome missing sport branch %q", marker)
 		}
 	}
-	if !strings.Contains(string(mutation), "scanScheduledWorkout(tx.QueryRow(ctx") {
+	if !strings.Contains(string(mutation), "scanScheduledWorkout(results.QueryRow(), workout)") {
 		t.Error("transaction-scoped load must use the shared kind-aware scan")
 	}
 	transition, err := os.ReadFile("plan_transition_dao.go")
