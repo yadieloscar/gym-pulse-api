@@ -31,7 +31,16 @@ func NewStatsService(statsRepo dao.StatsDAO, settingsRepo dao.SettingsDAO) Stats
 	return &statsService{statsRepo: statsRepo, settingsRepo: settingsRepo}
 }
 
+// statsSummaryReader is implemented by a stats repository that reads every
+// input of the summary in one round trip.
+type statsSummaryReader interface {
+	ReadSummary(ctx context.Context, userID uuid.UUID, weekStart, weekEnd, datesFrom, datesTo time.Time) (*dao.StatsSummaryRead, error)
+}
+
 func (s *statsService) GetSummary(ctx context.Context, userID uuid.UUID) (*model.StatsSummary, error) {
+	if reader, ok := s.statsRepo.(statsSummaryReader); ok {
+		return s.readSummary(ctx, userID, reader)
+	}
 	settings, err := s.settingsRepo.Get(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -69,6 +78,37 @@ func (s *statsService) GetSummary(ctx context.Context, userID uuid.UUID) (*model
 		StreakWeeks:   streak,
 		StreakDays:    dayStreak,
 		TotalWorkouts: totalWorkouts,
+	}, nil
+}
+
+// readSummary builds the summary from one read of its inputs. The trained
+// dates cover the first streak chunk, so a streak shorter than a year needs no
+// other read.
+func (s *statsService) readSummary(ctx context.Context, userID uuid.UUID, reader statsSummaryReader) (*model.StatsSummary, error) {
+	monday := model.MondayOfWeek(time.Now())
+	sunday := monday.AddDate(0, 0, 6)
+	datesFrom := monday.AddDate(0, 0, -7*(streakChunkWeeks-1))
+	read, err := reader.ReadSummary(ctx, userID, monday, sunday, datesFrom, sunday)
+	if err != nil {
+		return nil, err
+	}
+	goal := model.DefaultUserSettings().WeeklyGoal
+	if read.WeeklyGoal != nil {
+		goal = *read.WeeklyGoal
+	}
+	counter := s.weeklyCounter(ctx, userID)
+	if lister, ok := s.statsRepo.(performedDatesLister); ok {
+		counter = chunkedWeeklyCounter(ctx, userID, lister, read.PerformedDates, datesFrom)
+	}
+	streak, err := streakWeeks(monday, goal, counter)
+	if err != nil {
+		return nil, err
+	}
+	return &model.StatsSummary{
+		ThisWeek:      model.WeekProgress{Completed: read.WeekCount, Goal: goal},
+		StreakWeeks:   streak,
+		StreakDays:    read.DayStreak,
+		TotalWorkouts: read.TotalWorkouts,
 	}, nil
 }
 
@@ -120,10 +160,14 @@ type performedDatesLister interface {
 const streakChunkWeeks = 52
 
 func (s *statsService) calculateStreak(ctx context.Context, userID uuid.UUID, goal int) (int, error) {
+	return streakWeeks(model.MondayOfWeek(time.Now()), goal, s.weeklyCounter(ctx, userID))
+}
+
+// streakWeeks counts the weeks on target back from currentMonday: this week
+// counts once it has a training day, and each earlier week must meet goal.
+func streakWeeks(currentMonday time.Time, goal int, weekCount func(monday time.Time) (int, error)) (int, error) {
 	streak := 0
-	currentMonday := model.MondayOfWeek(time.Now())
 	checkWeek := currentMonday
-	weekCount := s.weeklyCounter(ctx, userID)
 
 	for {
 		count, err := weekCount(checkWeek)
@@ -164,9 +208,19 @@ func (s *statsService) weeklyCounter(ctx context.Context, userID uuid.UUID) func
 			return s.statsRepo.GetWeeklyCount(ctx, userID, monday, monday.AddDate(0, 0, 6))
 		}
 	}
+	return chunkedWeeklyCounter(ctx, userID, lister, nil, time.Time{})
+}
+
+// chunkedWeeklyCounter counts a week's training days from trained dates read
+// a year at a time. seed holds the dates already read from seedFrom on; a
+// zero seedFrom means nothing was read yet.
+func chunkedWeeklyCounter(ctx context.Context, userID uuid.UUID, lister performedDatesLister, seed []time.Time, seedFrom time.Time) func(monday time.Time) (int, error) {
 	const day = "2006-01-02"
 	counts := map[string]int{}
-	var loadedFrom time.Time
+	for _, date := range seed {
+		counts[model.MondayOfWeek(date).Format(day)]++
+	}
+	loadedFrom := seedFrom
 	return func(monday time.Time) (int, error) {
 		if loadedFrom.IsZero() || monday.Before(loadedFrom) {
 			from := monday.AddDate(0, 0, -7*(streakChunkWeeks-1))
