@@ -93,30 +93,16 @@ func scanScheduledWorkout(row rowScanner, w *model.ScheduledWorkout) error {
 	return nil
 }
 
+// List reads the range's workouts and their sets in one round trip.
 func (r *scheduleDAO) List(ctx context.Context, userID uuid.UUID, from, to string) ([]model.ScheduledWorkout, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT `+scheduledWorkoutColumns+`
-		FROM scheduled_workouts sw
-		`+scheduledWorkoutJoin+`
-		WHERE sw.user_id=$1 AND sw.date BETWEEN $2 AND $3
-		ORDER BY sw.date, sw.created_at`, userID, from, to)
+	batch := &pgx.Batch{}
+	queueScheduleRange(batch, userID, from, to)
+	results := r.pool.SendBatch(ctx, batch)
+	workouts, err := readScheduleRange(results)
+	if closeErr := results.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("listing schedule: %w", closeErr)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("querying scheduled workouts: %w", err)
-	}
-	defer rows.Close()
-
-	workouts := []model.ScheduledWorkout{}
-	for rows.Next() {
-		var w model.ScheduledWorkout
-		if err := scanScheduledWorkout(rows, &w); err != nil {
-			return nil, fmt.Errorf("scanning scheduled workout: %w", err)
-		}
-		workouts = append(workouts, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating scheduled workouts: %w", err)
-	}
-	if err := r.loadListSets(ctx, userID, workouts); err != nil {
 		return nil, err
 	}
 	return workouts, nil
@@ -151,39 +137,6 @@ const (
 		JOIN workout_sessions ws ON ws.id=sl.workout_session_id AND ws.user_id=$1`
 	listExtraSetsOrder = `ORDER BY ws.date, ws.created_at, sl.logged_at`
 )
-
-func (r *scheduleDAO) loadListSets(ctx context.Context, userID uuid.UUID, workouts []model.ScheduledWorkout) error {
-	ids := make([]uuid.UUID, len(workouts))
-	index := make(map[uuid.UUID]int, len(workouts))
-	for i := range workouts {
-		ids[i] = workouts[i].ID
-		index[workouts[i].ID] = i
-		workouts[i].RequiredSets = []model.ScheduledSet{}
-		workouts[i].ExtraSets = []model.PerformedSet{}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	rows, err := r.pool.Query(ctx, listRequiredSetsSelect+`
-		WHERE ss.scheduled_workout_id = ANY($2::uuid[])
-		`+listRequiredSetsOrder, userID, ids)
-	if err != nil {
-		return fmt.Errorf("querying scheduled sets: %w", err)
-	}
-	if err := scanListRequiredSets(rows, workouts, index); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	extraRows, err := r.pool.Query(ctx, listExtraSetsSelect+`
-		WHERE ws.scheduled_workout_id = ANY($2::uuid[]) AND sl.is_extra=true
-		`+listExtraSetsOrder, userID, ids)
-	if err != nil {
-		return fmt.Errorf("querying extra sets: %w", err)
-	}
-	defer extraRows.Close()
-	return scanListExtraSets(extraRows, workouts, index)
-}
 
 // scanListRequiredSets appends each row's set to its workout. A row for a
 // workout outside index is skipped: a read that selects sets by date range
