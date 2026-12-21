@@ -259,14 +259,18 @@ type ExportKneeKitDay struct {
 }
 
 // ExportWeeklyChange is the athlete's answer to one change proposed for a week.
+// Kind is lift_target or lighter_week. A lighter week has no exercise name and
+// zero targets; Workouts says how many sets each exercise kept.
 type ExportWeeklyChange struct {
-	WeekStart    string     `json:"week_start"`
-	ExerciseName string     `json:"exercise_name"`
-	Status       string     `json:"status"`
-	From         LiftTarget `json:"from"`
-	To           LiftTarget `json:"to"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	WeekStart    string           `json:"week_start"`
+	Kind         string           `json:"kind"`
+	ExerciseName string           `json:"exercise_name"`
+	Status       string           `json:"status"`
+	From         LiftTarget       `json:"from"`
+	To           LiftTarget       `json:"to"`
+	Workouts     []LighterWorkout `json:"workouts,omitempty"`
+	CreatedAt    time.Time        `json:"created_at"`
+	UpdatedAt    time.Time        `json:"updated_at"`
 }
 
 // ExportExerciseNote is the athlete's private note for one exercise.

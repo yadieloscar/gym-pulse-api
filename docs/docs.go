@@ -4946,7 +4946,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the accepted, skipped, and undone changes of weeks whose Monday falls within from..to, oldest first.",
+                "description": "Returns the accepted, skipped, and undone changes of weeks whose Monday falls within from..to, oldest first, and the kinds this server accepts. Lifts only unless kinds asks for more.",
                 "tags": [
                     "schedule"
                 ],
@@ -4965,6 +4965,12 @@ const docTemplate = `{
                         "name": "to",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated kinds to read: lift_target, lighter_week. Default lift_target",
+                        "name": "kinds",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -4991,7 +4997,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Applies the accepted changes to the week's unstarted workouts and the program, and remembers the skipped ones. All or nothing. See docs/CONTRACTS.md \"Weekly changes\".",
+                "description": "Applies the accepted changes to the week's unstarted workouts and the program, and remembers the skipped ones. An accepted lighter week removes the last sets of the workouts it names. All or nothing. See docs/CONTRACTS.md \"Weekly changes\".",
                 "consumes": [
                     "application/json"
                 ],
@@ -5064,7 +5070,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Restores the earlier target wherever it is still the one the change wrote, until a workout of the week with the exercise has started.",
+                "description": "Restores the earlier target wherever it is still the one the change wrote, until a workout of the week with the exercise has started. For a lighter week it puts the removed sets back into the workouts that have not started.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7405,6 +7411,9 @@ const docTemplate = `{
                 "from": {
                     "$ref": "#/definitions/model.LiftTarget"
                 },
+                "kind": {
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -7416,6 +7425,12 @@ const docTemplate = `{
                 },
                 "week_start": {
                     "type": "string"
+                },
+                "workouts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LighterWorkout"
+                    }
                 }
             }
         },
@@ -8043,6 +8058,71 @@ const docTemplate = `{
                 },
                 "weight": {
                     "type": "number"
+                }
+            }
+        },
+        "model.LighterExercise": {
+            "type": "object",
+            "properties": {
+                "exercise_name": {
+                    "type": "string"
+                },
+                "exercise_order": {
+                    "type": "integer"
+                },
+                "keep": {
+                    "type": "integer"
+                },
+                "sets": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.LighterExerciseAnswer": {
+            "type": "object",
+            "properties": {
+                "exercise_order": {
+                    "type": "integer"
+                },
+                "keep": {
+                    "type": "integer"
+                },
+                "sets": {
+                    "type": "integer"
+                }
+            }
+        },
+        "model.LighterWorkout": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "exercises": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LighterExercise"
+                    }
+                },
+                "scheduled_workout_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.LighterWorkoutAnswer": {
+            "type": "object",
+            "properties": {
+                "exercises": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LighterExerciseAnswer"
+                    }
+                },
+                "expected_revision": {
+                    "type": "integer"
+                },
+                "scheduled_workout_id": {
+                    "type": "string"
                 }
             }
         },
@@ -10576,6 +10656,13 @@ const docTemplate = `{
                 },
                 "week_start": {
                     "type": "string"
+                },
+                "workouts": {
+                    "description": "Workouts is what a lighter week changed, in date order. It is absent on\na lift, whose From and To say what changed; on a lighter week those two\nare zero.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LighterWorkout"
+                    }
                 }
             }
         },
@@ -10596,12 +10683,24 @@ const docTemplate = `{
                 },
                 "to": {
                     "$ref": "#/definitions/model.LiftTarget"
+                },
+                "workouts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.LighterWorkoutAnswer"
+                    }
                 }
             }
         },
         "model.WeeklyChangesResponse": {
             "type": "object",
             "properties": {
+                "kinds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "weekly_changes": {
                     "type": "array",
                     "items": {

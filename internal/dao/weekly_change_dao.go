@@ -19,14 +19,16 @@ type WeeklyChangeDAO interface {
 	// Timezone returns the athlete's saved training timezone, or "" when
 	// they have no training profile.
 	Timezone(ctx context.Context, userID uuid.UUID) (string, error)
-	// List returns the athlete's changes of weeks that start within
-	// from..to, oldest first. The result is never nil.
-	List(ctx context.Context, userID uuid.UUID, from, to string) ([]model.WeeklyChange, error)
+	// List returns the athlete's changes of the given kinds for weeks that
+	// start within from..to, oldest first. The result is never nil.
+	List(ctx context.Context, userID uuid.UUID, from, to string, kinds []string) ([]model.WeeklyChange, error)
 	// Answer stores every answer of the request and applies the accepted
 	// ones, all or nothing, in one transaction.
 	Answer(ctx context.Context, userID uuid.UUID, request model.AnswerWeeklyChangesRequest, now time.Time, record model.IdempotencyRecord) (*model.WeeklyChangesResponse, error)
-	// Undo takes one answer back. For an accepted one it restores the earlier
-	// target wherever the value is still the one the change wrote.
+	// Undo takes one answer back. For an accepted lift it restores the earlier
+	// target wherever the value is still the one the change wrote; for an
+	// accepted lighter week it puts the removed sets back into the workouts
+	// that have not started.
 	Undo(ctx context.Context, userID, changeID uuid.UUID, expectedRevision int64, now time.Time, record model.IdempotencyRecord) (*model.WeeklyChange, error)
 }
 
@@ -39,15 +41,15 @@ func NewWeeklyChangeDAO(pool *pgxpool.Pool) WeeklyChangeDAO {
 
 const weeklyChangeColumns = `wc.id, to_char(wc.week_start, 'YYYY-MM-DD'), wc.kind, wc.status,
 	wc.program_workout_id, wc.program_exercise_id, wc.catalog_id, wc.exercise_name,
-	wc.from_reps, wc.from_weight, wc.to_reps, wc.to_weight,
-	wc.revision, wc.created_at, wc.updated_at`
+	COALESCE(wc.from_reps, 0), wc.from_weight, COALESCE(wc.to_reps, 0), wc.to_weight,
+	wc.workouts, wc.revision, wc.created_at, wc.updated_at`
 
 func scanWeeklyChange(row pgx.CollectableRow) (model.WeeklyChange, error) {
 	var c model.WeeklyChange
 	err := row.Scan(&c.ID, &c.WeekStart, &c.Kind, &c.Status,
 		&c.ProgramWorkoutID, &c.ProgramExerciseID, &c.CatalogID, &c.ExerciseName,
 		&c.From.TargetReps, &c.From.TargetWeight, &c.To.TargetReps, &c.To.TargetWeight,
-		&c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.Workouts, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	return c, err
 }
 
@@ -55,12 +57,12 @@ func (r *weeklyChangeDAO) Timezone(ctx context.Context, userID uuid.UUID) (strin
 	return trainingTimezone(ctx, r.pool, userID)
 }
 
-func (r *weeklyChangeDAO) List(ctx context.Context, userID uuid.UUID, from, to string) ([]model.WeeklyChange, error) {
+func (r *weeklyChangeDAO) List(ctx context.Context, userID uuid.UUID, from, to string, kinds []string) ([]model.WeeklyChange, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT `+weeklyChangeColumns+`
 		FROM weekly_changes wc
-		WHERE wc.user_id=$1 AND wc.week_start BETWEEN $2::date AND $3::date
-		ORDER BY wc.week_start, wc.created_at, wc.exercise_name, wc.id`, userID, from, to)
+		WHERE wc.user_id=$1 AND wc.week_start BETWEEN $2::date AND $3::date AND wc.kind = ANY($4)
+		ORDER BY wc.week_start, wc.created_at, wc.exercise_name, wc.id`, userID, from, to, kinds)
 	if err != nil {
 		return nil, fmt.Errorf("querying weekly changes: %w", err)
 	}
@@ -102,38 +104,31 @@ func (r *weeklyChangeDAO) Answer(ctx context.Context, userID uuid.UUID, request 
 		return &replay, nil
 	}
 
-	exerciseIDs := make([]uuid.UUID, len(request.Changes))
-	for i := range request.Changes {
-		exerciseIDs[i] = request.Changes[i].ProgramExerciseID
-	}
-	if err := refuseAnsweredLifts(ctx, tx, userID, request.WeekStart, exerciseIDs); err != nil {
-		return nil, err
-	}
-	lifts, err := loadProgramLifts(ctx, tx, userID, exerciseIDs)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range exerciseIDs {
-		if _, ok := lifts[id]; !ok {
-			return nil, &model.NotFoundError{Message: "program exercise not found"}
-		}
-	}
-	sets, err := loadPlannedLiftSets(ctx, tx, userID, exerciseIDs, request.WeekStart, now)
-	if err != nil {
-		return nil, err
+	liftAnswers := request.Lifts()
+	exerciseIDs := make([]uuid.UUID, len(liftAnswers))
+	for i := range liftAnswers {
+		exerciseIDs[i] = liftAnswers[i].ProgramExerciseID
 	}
 	weekEnd, err := shiftDate(request.WeekStart, 6)
 	if err != nil {
 		return nil, err
 	}
-	writes, err := model.PlanLiftTargets(request.Changes, lifts, sets, weekEnd)
+	// The lighter week first: it is checked against the revisions the app read,
+	// and a lift change in the same request moves those on. The sets it removes
+	// take their target from the kept ones when they come back, so nothing is
+	// lost by removing them before the lifts are written.
+	lighter, err := applyLighterWeek(ctx, tx, userID, request, weekEnd, now)
 	if err != nil {
 		return nil, err
 	}
-	if err := storeLiftTargets(ctx, tx, userID, writes); err != nil {
-		return nil, err
+	// A request that only answers a lighter week reads nothing about lifts.
+	var lifts map[uuid.UUID]model.ProgramLift
+	if len(exerciseIDs) > 0 {
+		if lifts, err = applyLiftTargets(ctx, tx, userID, request.WeekStart, weekEnd, liftAnswers, exerciseIDs, now); err != nil {
+			return nil, err
+		}
 	}
-	changes, err := insertWeeklyChanges(ctx, tx, userID, request, lifts)
+	changes, err := insertWeeklyChanges(ctx, tx, userID, request, lifts, lighter)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +140,32 @@ func (r *weeklyChangeDAO) Answer(ctx context.Context, userID uuid.UUID, request 
 		return nil, fmt.Errorf("committing weekly changes: %w", err)
 	}
 	return response, nil
+}
+
+// applyLiftTargets writes the targets of the accepted lift answers and returns
+// the program exercises every answer names.
+func applyLiftTargets(ctx context.Context, tx pgx.Tx, userID uuid.UUID, weekStart, weekEnd string, answers []model.WeeklyChangeAnswer, exerciseIDs []uuid.UUID, now time.Time) (map[uuid.UUID]model.ProgramLift, error) {
+	if err := refuseAnsweredLifts(ctx, tx, userID, weekStart, exerciseIDs); err != nil {
+		return nil, err
+	}
+	lifts, err := loadProgramLifts(ctx, tx, userID, exerciseIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range exerciseIDs {
+		if _, ok := lifts[id]; !ok {
+			return nil, &model.NotFoundError{Message: "program exercise not found"}
+		}
+	}
+	sets, err := loadPlannedLiftSets(ctx, tx, userID, exerciseIDs, weekStart, now)
+	if err != nil {
+		return nil, err
+	}
+	writes, err := model.PlanLiftTargets(answers, lifts, sets, weekEnd)
+	if err != nil {
+		return nil, err
+	}
+	return lifts, storeLiftTargets(ctx, tx, userID, writes)
 }
 
 func (r *weeklyChangeDAO) Undo(ctx context.Context, userID, changeID uuid.UUID, expectedRevision int64, now time.Time, record model.IdempotencyRecord) (*model.WeeklyChange, error) {
@@ -185,7 +206,11 @@ func (r *weeklyChangeDAO) Undo(ctx context.Context, userID, changeID uuid.UUID, 
 		return nil, &model.WeeklyChangeConflictError{Reason: model.WeeklyChangeReasonWeekOver, Message: "that week is over", ProgramExerciseID: change.ProgramExerciseID}
 	}
 	if change.Status == model.WeeklyChangeAccepted {
-		if err := undoLiftTarget(ctx, tx, userID, change, weekEnd, now); err != nil {
+		undo := undoLiftTarget
+		if change.Kind == model.WeeklyChangeKindLighterWeek {
+			undo = undoLighterWeek
+		}
+		if err := undo(ctx, tx, userID, change, weekEnd, now); err != nil {
 			return nil, err
 		}
 	}
@@ -360,9 +385,16 @@ func keysOf(set map[uuid.UUID]bool) []uuid.UUID {
 
 // insertWeeklyChanges stores one row per answer and returns them in the order
 // of the request.
-func insertWeeklyChanges(ctx context.Context, tx pgx.Tx, userID uuid.UUID, request model.AnswerWeeklyChangesRequest, lifts map[uuid.UUID]model.ProgramLift) ([]model.WeeklyChange, error) {
+func insertWeeklyChanges(ctx context.Context, tx pgx.Tx, userID uuid.UUID, request model.AnswerWeeklyChangesRequest, lifts map[uuid.UUID]model.ProgramLift, lighter lighterWeekRow) ([]model.WeeklyChange, error) {
 	batch := &pgx.Batch{}
 	for _, answer := range request.Changes {
+		if answer.Kind == model.WeeklyChangeKindLighterWeek {
+			batch.Queue(`
+				INSERT INTO weekly_changes AS wc (user_id, week_start, kind, status, exercise_name, workouts, removed_sets)
+				VALUES ($1,$2::date,$3,$4,'',$5::jsonb,$6::jsonb)
+				RETURNING `+weeklyChangeColumns, userID, request.WeekStart, answer.Kind, answer.Answer, lighter.workouts, lighter.removedSets)
+			continue
+		}
 		lift := lifts[answer.ProgramExerciseID]
 		batch.Queue(`
 			INSERT INTO weekly_changes AS wc (user_id, week_start, kind, status, program_workout_id,

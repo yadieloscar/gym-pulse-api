@@ -132,3 +132,65 @@ database design check, and smoke script run as usual.
 Deploy before the app. An older app never calls these routes. An older API answers 404 without the
 JSON envelope, and the app hides the feature. Rolling the app back leaves ordinary targets that any
 version reads.
+
+---
+
+## Amendment A1: a lighter week (part 2)
+
+**Added**: 2026-12-19
+
+**Branch**: `spec/048-a1-lighter-week`
+
+**Sibling**: app spec 077, [amendment A1](../../../gym-pulse-app/specs/077-weekly-changes/spec.md)
+
+**Status**: Approved 2026-12-21. The owner picked drawing B in the app spec; the contract is the same for every drawing.
+
+The app decides on the phone that a lighter week is worth proposing, because the signs include
+readiness and strain. The API applies the accepted one to the week, remembers the answer, and puts
+the sets back on undo. It never learns why.
+
+### Contract (additive, 1.29.0 and migration 063 expected)
+
+`POST /api/v1/weekly-changes` also accepts one change of `kind: "lighter_week"` for a week. It names
+each unstarted program workout of the week, the revision the app read, and for each exercise the
+number of sets it has and the number it keeps. A skipped lighter week names no workout. The plan
+fixes the exact fields.
+
+`GET` returns it as a `WeeklyChange` with `kind: "lighter_week"` and the workouts it changed.
+`POST /api/v1/weekly-changes/{id}/undo` works for it as for a lift.
+
+### Requirements added
+
+- **FR-015**: Accepting MUST remove, in one transaction, the last open sets of each named exercise
+  down to the number kept, in the named workouts only, and raise each workout's `revision`. Weights,
+  reps, rest, groups, and order MUST stay. The program MUST NOT change.
+- **FR-016**: The request MUST change nothing and answer `409 WEEKLY_CHANGE_CONFLICT` when a named
+  workout is started, is not this week's, is not the athlete's (same 404 as FR-001), has another
+  revision, or holds another number of sets than the app read. `details.reason` is `already_started`,
+  `not_planned`, or `target_changed`.
+- **FR-017**: A kept number MUST be at least 1 and below the number the exercise has. Every exercise
+  of one group MUST keep the same number. A request that removes more than half the sets of the
+  week, rounded up, MUST be refused as a guard against a broken client. It is not a training rule.
+- **FR-018**: The API MUST remember each removed set so undo can restore it as it was: its place,
+  target, rest, and group.
+- **FR-019**: Undo MUST restore the removed sets in the week's workouts that are still unstarted and
+  leave started and finished ones as they are. It answers 409 with `week_over` after the week and
+  `already_started` when no workout is left to restore.
+- **FR-020**: One lighter week answer per week. A second one is 409 with `already_answered`, except
+  after an undo.
+- **FR-021**: A program save or a re-lay of the week MUST NOT silently bring the removed sets back
+  while the lighter week is accepted. The plan decides whether the re-lay re-applies it or the save
+  marks the change undone, and the app is told which.
+- **FR-022**: The row MUST hold no reason and no health value (FR-014). It MUST be deleted with the
+  account and be in the data export.
+- **FR-023**: A lift change for the same week MUST still work beside an accepted lighter week, so a
+  step down can be accepted.
+
+### User scenarios added
+
+7. Accept a lighter week for three workouts: one row stored, sets removed, one response.
+8. Retry with the same key: the same response, nothing removed twice.
+9. One workout was edited on another phone: nothing is applied, and the 409 names it.
+10. Undo before training: every set is back as it was.
+11. Train Monday lighter, then undo: Monday is untouched, Wednesday and Friday are full again.
+12. Skip on one phone: the other phone reads `skipped` and does not offer it.

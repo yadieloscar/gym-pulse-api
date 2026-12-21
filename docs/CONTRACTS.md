@@ -1488,7 +1488,7 @@ workouts are treated as in any other week from then on. Validation is the same
 as for `PUT`, without the 8-week limit: a week before the athlete's current
 week cannot be ended (`422`, `field: "week_start"`).
 
-### Weekly changes (contract 1.28.0)
+### Weekly changes (contract 1.28.0; a lighter week in 1.29.0)
 
 A weekly change is the athlete's answer to one change the app proposed for a
 week: the lift, the target before, the target after, and `accepted`,
@@ -1538,14 +1538,54 @@ nothing:
 Read the schedule and the program again after a change; the responses below do
 not repeat them.
 
+**A lighter week (contract 1.29.0, additive).** A change of `kind:
+"lighter_week"` is fewer sets in the week's unstarted program workouts, at the
+same weights. The app decides when to propose it and how many sets each
+exercise keeps; the API holds neither rule. An accepted one writes, in the same
+transaction as the rest of the request:
+
+- In each workout it names, the last sets of each named exercise are removed,
+  down to `keep`. Weights, reps, rest, groups, and order stay. Each named
+  workout's `revision` increases.
+- The program does not change, and neither does any other workout.
+
+An exercise of a dated workout is named by its `exercise_order`. Every exercise
+of one superset or circuit must be named and keep the same number of sets.
+
+A workout that no longer fits answers the same `409 WEEKLY_CHANGE_CONFLICT`,
+with `details.scheduled_workout_id` and `details.program_exercise_id: null`:
+
+| `details.reason` | Meaning for a lighter week |
+|---|---|
+| `target_changed` | the workout's `revision` is not `expected_revision`, or an exercise holds another number of sets than `sets` |
+| `already_started` | the workout has started; on undo, every workout it changed has started |
+| `not_planned` | the workout is not a planned program workout of the week dated today or later |
+| `already_answered` | the week already has a lighter week answer that was not undone |
+| `week_over` | undo only: the week has ended |
+
+A lift change for the same week still works beside it, in the same request or
+another one.
+
+A program save that lays a changed workout out again ends the lighter week: the
+sets still removed elsewhere in the week are put back and the answer reads
+`undone`. The API cannot cut the new workout, because it does not know how many
+sets to keep; the app may propose a lighter week again. A new program replaces
+the week's workouts, and the answer stays as history.
+
 **Detecting an older server.** A server older than 1.28.0 does not have these
 routes and answers 404 without the JSON error envelope; clients treat that as
-"not available yet".
+"not available yet". A server older than 1.29.0 sends no `kinds` on `GET` and
+refuses `kind: "lighter_week"` with `422`; clients send that kind only when
+`kinds` names it.
 
-#### `GET /api/v1/weekly-changes?from=YYYY-MM-DD&to=YYYY-MM-DD`
+#### `GET /api/v1/weekly-changes?from=YYYY-MM-DD&to=YYYY-MM-DD[&kinds=lift_target,lighter_week]`
 
 Response 200, the answers of weeks whose `week_start` is within `from`..`to`
-inclusive, oldest first; `[]` when there are none:
+inclusive, oldest first; `[]` when there are none. `kinds` is the
+comma-separated kinds to read. Without it only `lift_target` answers are
+returned, so a client older than 1.29.0 never receives a kind it cannot read;
+an unknown kind is `422` with `field: "kinds"`. The response's `kinds` are the
+kinds this server accepts on `POST`:
 ```json
 {
   "weekly_changes": [{
@@ -1556,7 +1596,23 @@ inclusive, oldest first; `[]` when there are none:
     "from": { "target_reps": 5, "target_weight": 185 | null },
     "to": { "target_reps": 5, "target_weight": 190 | null },
     "revision": 1, "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
-  }]
+  }],
+  "kinds": ["lift_target", "lighter_week"]
+}
+```
+A `lighter_week` answer has the same fields with no lift in them
+(`program_workout_id`, `program_exercise_id`, and `catalog_id` are `null`,
+`exercise_name` is `""`, and `from` and `to` hold `target_reps: 0`), plus
+`workouts`, what it changed, in date order. `workouts` is absent on a lift and
+on a skipped lighter week:
+```json
+{
+  "id": "<uuid>", "week_start": "2026-12-21", "kind": "lighter_week", "status": "accepted",
+  "workouts": [{
+    "scheduled_workout_id": "<uuid>", "date": "2026-12-23",
+    "exercises": [{ "exercise_order": 1, "exercise_name": "Back squat", "sets": 3, "keep": 2 }]
+  }],
+  "revision": 1, "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
 }
 ```
 Both bounds are required, `to` must not be before `from`, and the range is at
@@ -1577,11 +1633,25 @@ Requires `Idempotency-Key` equal to `operation_key`.
   }]
 }
 ```
+A lighter week is one more item of `changes`, at most one per request. Accepted,
+it names each workout, the revision the app read, and for each exercise the
+sets it has and the sets it keeps; skipped, it names nothing more:
+```json
+{ "kind": "lighter_week", "answer": "accepted",
+  "workouts": [{
+    "scheduled_workout_id": "<uuid>", "expected_revision": 4,
+    "exercises": [{ "exercise_order": 1, "sets": 3, "keep": 2 }]
+  }] }
+```
+```json
+{ "kind": "lighter_week", "answer": "skipped" }
+```
+
 Response 201: `{ "weekly_changes": [WeeklyChange] }`, one per answer in request
 order. All or nothing. A skipped answer is stored and writes no target. The same
 key with the same body replays the stored response; with another body it is
-`409 IDEMPOTENCY_CONFLICT`. An exercise that is missing or not the athlete's is
-`404 NOT_FOUND`.
+`409 IDEMPOTENCY_CONFLICT`. An exercise or a workout that is missing or not the
+athlete's is `404 NOT_FOUND`.
 
 `422 VALIDATION_ERROR` with `field`:
 
@@ -1594,6 +1664,15 @@ key with the same body replays the stored response; with another body it is
   neither `null` nor above 0.
 - `to`: equal to `from`, removing a weight, or a weight that differs from `from`
   by more than 25% and more than 10 units. The last is a guard against a broken
+  client, not a training rule.
+
+- For a lighter week: `kind` (a second one in the request), `program_exercise_id`
+  (present), `workouts` (none when accepted, any when skipped, or more than 14),
+  `scheduled_workout_id` (missing, or twice), `expected_revision` (missing),
+  `exercises` (none, more than 40, or half a superset), `exercise_order` (below
+  1, or twice in a workout), `sets` (outside 2 to 20), and `keep` (below 1, not
+  below `sets`, uneven within a superset, or a request that removes more than
+  half of the sets it names, rounded up). The last is a guard against a broken
   client, not a training rule.
 
 Weights carry no unit of their own; they are in `settings.weight_unit`, rounded
@@ -1610,6 +1689,15 @@ weeks' unstarted workouts and in the program, only where the value is still the
 one the change wrote. After an undo the exercise may be answered again for the
 week. A stale `expected_revision` is `409 REVISION_CONFLICT` with the stored
 change; a missing or foreign id is `404 NOT_FOUND`.
+
+Undoing an accepted lighter week puts the removed sets back into its workouts
+that are still planned and have not started; a started or finished workout stays
+as it was done. A set returns only where its exercise is still at that place,
+never over a set that is already there, and with the reps and weight the
+exercise's kept sets hold now. Each restored workout's `revision` increases.
+When every workout it changed has started, the answer is
+`409 WEEKLY_CHANGE_CONFLICT` with `already_started`. After an undo the week may
+be answered again.
 
 ### Exercise notes (contract 1.19.0)
 
@@ -3618,7 +3706,9 @@ A read failure answers the standard JSON error with no attachment header.
   when none. Exports made by an older API omit the key.
 - `weekly_changes` (added in contract 1.28.0, additive, `schema_version` still
   1) holds every answer to a weekly change, oldest week first; `[]` when none.
-  Exports made by an older API omit the key.
+  Exports made by an older API omit the key. Since contract 1.29.0 each entry
+  has `kind`, and a lighter week has `workouts` (what each exercise kept) with
+  an empty `exercise_name` and zero targets.
 - `nutrition.saved_meals` (added in contract 1.8.0, additive, `schema_version`
   still 1) holds every saved meal in the order saved:
   `{ "name": "Usual breakfast", "section": "breakfast", "items": [{ "food_name": "Oats", "serving_label": "1 cup (81 g)", "serving_g": 81, "amount": 1 }] }`.

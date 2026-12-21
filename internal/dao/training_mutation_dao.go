@@ -248,6 +248,9 @@ func (r *trainingMutationDAO) ReplaceProgram(ctx context.Context, userID uuid.UU
 	if err := followProgramSave(ctx, tx, userID, program, from); err != nil {
 		return nil, false, err
 	}
+	if err := endBrokenLighterWeeks(ctx, tx, userID, from); err != nil {
+		return nil, false, err
+	}
 	record.ResourceID = &program.ID
 	record.ResourceRevision = &program.Revision
 	if err := insertIdempotency(ctx, tx, userID, record, program); err != nil {

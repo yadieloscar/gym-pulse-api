@@ -115,6 +115,9 @@ func handleServiceError(w http.ResponseWriter, err error) {
 	var weeklyChange *model.WeeklyChangeConflictError
 	if errors.As(err, &weeklyChange) {
 		details := map[string]any{"reason": weeklyChange.Reason, "program_exercise_id": weeklyChange.ProgramExerciseID}
+		if weeklyChange.ScheduledWorkoutID != nil {
+			details["scheduled_workout_id"] = weeklyChange.ScheduledWorkoutID
+		}
 		writeError(w, http.StatusConflict, weeklyChange.Message, "WEEKLY_CHANGE_CONFLICT", details)
 		return
 	}

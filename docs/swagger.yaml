@@ -1209,6 +1209,8 @@ definitions:
         type: string
       from:
         $ref: '#/definitions/model.LiftTarget'
+      kind:
+        type: string
       status:
         type: string
       to:
@@ -1217,6 +1219,10 @@ definitions:
         type: string
       week_start:
         type: string
+      workouts:
+        items:
+          $ref: '#/definitions/model.LighterWorkout'
+        type: array
     type: object
   model.ExportWorkout:
     properties:
@@ -1654,6 +1660,48 @@ definitions:
         type: string
       weight:
         type: number
+    type: object
+  model.LighterExercise:
+    properties:
+      exercise_name:
+        type: string
+      exercise_order:
+        type: integer
+      keep:
+        type: integer
+      sets:
+        type: integer
+    type: object
+  model.LighterExerciseAnswer:
+    properties:
+      exercise_order:
+        type: integer
+      keep:
+        type: integer
+      sets:
+        type: integer
+    type: object
+  model.LighterWorkout:
+    properties:
+      date:
+        type: string
+      exercises:
+        items:
+          $ref: '#/definitions/model.LighterExercise'
+        type: array
+      scheduled_workout_id:
+        type: string
+    type: object
+  model.LighterWorkoutAnswer:
+    properties:
+      exercises:
+        items:
+          $ref: '#/definitions/model.LighterExerciseAnswer'
+        type: array
+      expected_revision:
+        type: integer
+      scheduled_workout_id:
+        type: string
     type: object
   model.LogMealRequest:
     properties:
@@ -3387,6 +3435,14 @@ definitions:
         type: string
       week_start:
         type: string
+      workouts:
+        description: |-
+          Workouts is what a lighter week changed, in date order. It is absent on
+          a lift, whose From and To say what changed; on a lighter week those two
+          are zero.
+        items:
+          $ref: '#/definitions/model.LighterWorkout'
+        type: array
     type: object
   model.WeeklyChangeAnswer:
     properties:
@@ -3400,9 +3456,17 @@ definitions:
         type: string
       to:
         $ref: '#/definitions/model.LiftTarget'
+      workouts:
+        items:
+          $ref: '#/definitions/model.LighterWorkoutAnswer'
+        type: array
     type: object
   model.WeeklyChangesResponse:
     properties:
+      kinds:
+        items:
+          type: string
+        type: array
       weekly_changes:
         items:
           $ref: '#/definitions/model.WeeklyChange'
@@ -6717,7 +6781,8 @@ paths:
   /api/v1/weekly-changes:
     get:
       description: Returns the accepted, skipped, and undone changes of weeks whose
-        Monday falls within from..to, oldest first.
+        Monday falls within from..to, oldest first, and the kinds this server accepts.
+        Lifts only unless kinds asks for more.
       parameters:
       - description: First date, YYYY-MM-DD
         in: query
@@ -6728,6 +6793,11 @@ paths:
         in: query
         name: to
         required: true
+        type: string
+      - description: 'Comma-separated kinds to read: lift_target, lighter_week. Default
+          lift_target'
+        in: query
+        name: kinds
         type: string
       responses:
         "200":
@@ -6749,7 +6819,8 @@ paths:
       consumes:
       - application/json
       description: Applies the accepted changes to the week's unstarted workouts and
-        the program, and remembers the skipped ones. All or nothing. See docs/CONTRACTS.md
+        the program, and remembers the skipped ones. An accepted lighter week removes
+        the last sets of the workouts it names. All or nothing. See docs/CONTRACTS.md
         "Weekly changes".
       parameters:
       - description: Equal to operation_key
@@ -6798,7 +6869,8 @@ paths:
       consumes:
       - application/json
       description: Restores the earlier target wherever it is still the one the change
-        wrote, until a workout of the week with the exercise has started.
+        wrote, until a workout of the week with the exercise has started. For a lighter
+        week it puts the removed sets back into the workouts that have not started.
       parameters:
       - description: Weekly change ID
         in: path
