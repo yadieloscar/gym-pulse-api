@@ -66,19 +66,7 @@ func (r *scheduleDAO) ReadSchedule(ctx context.Context, userID uuid.UUID, from, 
 	batch := &pgx.Batch{}
 	batch.Queue(selectTrainingProfile, userID)
 	batch.Queue(selectActiveProgramWatermark, userID)
-	batch.Queue(`
-		SELECT `+scheduledWorkoutColumns+`
-		FROM scheduled_workouts sw
-		`+scheduledWorkoutJoin+`
-		WHERE sw.user_id=$1 AND sw.date BETWEEN $2 AND $3
-		ORDER BY sw.date, sw.created_at`, userID, from, to)
-	batch.Queue(listRequiredSetsSelect+`
-		WHERE sw.date BETWEEN $2 AND $3
-		`+listRequiredSetsOrder, userID, from, to)
-	batch.Queue(listExtraSetsSelect+`
-		JOIN scheduled_workouts sw ON sw.id=ws.scheduled_workout_id AND sw.user_id=$1
-		WHERE sw.date BETWEEN $2 AND $3 AND sl.is_extra=true
-		`+listExtraSetsOrder, userID, from, to)
+	queueScheduleRange(batch, userID, from, to)
 	results := r.pool.SendBatch(ctx, batch)
 	read, err := readScheduleResults(results)
 	if closeErr := results.Close(); err == nil && closeErr != nil {
@@ -110,11 +98,37 @@ func readScheduleResults(results pgx.BatchResults) (*ScheduleRead, error) {
 		}
 	}
 
+	if read.Workouts, err = readScheduleRange(results); err != nil {
+		return nil, err
+	}
+	return read, nil
+}
+
+// queueScheduleRange queues the three reads of a schedule range: the
+// workouts, their required sets, and their extra sets.
+func queueScheduleRange(batch *pgx.Batch, userID uuid.UUID, from, to string) {
+	batch.Queue(`
+		SELECT `+scheduledWorkoutColumns+`
+		FROM scheduled_workouts sw
+		`+scheduledWorkoutJoin+`
+		WHERE sw.user_id=$1 AND sw.date BETWEEN $2 AND $3
+		ORDER BY sw.date, sw.created_at`, userID, from, to)
+	batch.Queue(listRequiredSetsSelect+`
+		WHERE sw.date BETWEEN $2 AND $3
+		`+listRequiredSetsOrder, userID, from, to)
+	batch.Queue(listExtraSetsSelect+`
+		JOIN scheduled_workouts sw ON sw.id=ws.scheduled_workout_id AND sw.user_id=$1
+		WHERE sw.date BETWEEN $2 AND $3 AND sl.is_extra=true
+		`+listExtraSetsOrder, userID, from, to)
+}
+
+// readScheduleRange reads the results queueScheduleRange queued.
+func readScheduleRange(results pgx.BatchResults) ([]model.ScheduledWorkout, error) {
 	rows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("querying scheduled workouts: %w", err)
 	}
-	read.Workouts = []model.ScheduledWorkout{}
+	workouts := []model.ScheduledWorkout{}
 	for rows.Next() {
 		var w model.ScheduledWorkout
 		if err := scanScheduledWorkout(rows, &w); err != nil {
@@ -123,22 +137,22 @@ func readScheduleResults(results pgx.BatchResults) (*ScheduleRead, error) {
 		}
 		w.RequiredSets = []model.ScheduledSet{}
 		w.ExtraSets = []model.PerformedSet{}
-		read.Workouts = append(read.Workouts, w)
+		workouts = append(workouts, w)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating scheduled workouts: %w", err)
 	}
-	index := make(map[uuid.UUID]int, len(read.Workouts))
-	for i := range read.Workouts {
-		index[read.Workouts[i].ID] = i
+	index := make(map[uuid.UUID]int, len(workouts))
+	for i := range workouts {
+		index[workouts[i].ID] = i
 	}
 
 	rows, err = results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("querying scheduled sets: %w", err)
 	}
-	err = scanListRequiredSets(rows, read.Workouts, index)
+	err = scanListRequiredSets(rows, workouts, index)
 	rows.Close()
 	if err != nil {
 		return nil, err
@@ -147,12 +161,12 @@ func readScheduleResults(results pgx.BatchResults) (*ScheduleRead, error) {
 	if err != nil {
 		return nil, fmt.Errorf("querying extra sets: %w", err)
 	}
-	err = scanListExtraSets(rows, read.Workouts, index)
+	err = scanListExtraSets(rows, workouts, index)
 	rows.Close()
 	if err != nil {
 		return nil, err
 	}
-	return read, nil
+	return workouts, nil
 }
 
 // readProfileResult reads a queued selectTrainingProfile. A missing profile

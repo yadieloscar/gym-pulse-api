@@ -137,3 +137,52 @@ func TestWeekStreakReadsAYearOfWeeksPerRoundTrip(t *testing.T) {
 		t.Errorf("the streak still counted %d single weeks, want at most the one for this week's total", weeklyCounts)
 	}
 }
+
+// summaryStatsRepo answers the whole summary from one read.
+type summaryStatsRepo struct {
+	*yearStatsRepo
+	summaryReads int
+}
+
+func (r *summaryStatsRepo) ReadSummary(ctx context.Context, userID uuid.UUID, weekStart, weekEnd, datesFrom, datesTo time.Time) (*dao.StatsSummaryRead, error) {
+	r.summaryReads++
+	dates, err := r.PerformedDates(ctx, userID, datesFrom, datesTo)
+	if err != nil {
+		return nil, err
+	}
+	r.rangeReads--
+	goal := 3
+	return &dao.StatsSummaryRead{WeeklyGoal: &goal, WeekCount: 1, TotalWorkouts: 178, DayStreak: 4, PerformedDates: dates}, nil
+}
+
+// TestStatsSummaryReadsItsInputsInOneRoundTrip holds the summary to one read
+// for a streak shorter than a year, and to one more range read past it.
+func TestStatsSummaryReadsItsInputsInOneRoundTrip(t *testing.T) {
+	ctx, userID := context.Background(), uuid.New()
+	thisMonday := model.MondayOfWeek(time.Now().UTC()).Truncate(24 * time.Hour)
+	settings := &MockSettingsDAO{GetFunc: func(context.Context, uuid.UUID) (*model.UserSettings, error) {
+		t.Fatal("the settings were read on their own")
+		return nil, nil
+	}}
+	for _, tc := range []struct {
+		weeks, wantRangeReads int
+	}{{weeks: 10, wantRangeReads: 0}, {weeks: 59, wantRangeReads: 1}} {
+		repo := &summaryStatsRepo{yearStatsRepo: &yearStatsRepo{MockStatsDAO: &MockStatsDAO{}}}
+		repo.dates = append(repo.dates, thisMonday)
+		for week := 1; week <= tc.weeks; week++ {
+			monday := thisMonday.AddDate(0, 0, -7*week)
+			repo.dates = append(repo.dates, monday, monday.AddDate(0, 0, 2), monday.AddDate(0, 0, 4))
+		}
+		got, err := NewStatsService(repo, settings).GetSummary(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := model.StatsSummary{ThisWeek: model.WeekProgress{Completed: 1, Goal: 3}, StreakWeeks: tc.weeks + 1, StreakDays: 4, TotalWorkouts: 178}
+		if *got != want {
+			t.Errorf("%d weeks: summary = %+v, want %+v", tc.weeks, *got, want)
+		}
+		if repo.summaryReads != 1 || repo.rangeReads != tc.wantRangeReads {
+			t.Errorf("%d weeks: %d summary reads and %d range reads, want 1 and %d", tc.weeks, repo.summaryReads, repo.rangeReads, tc.wantRangeReads)
+		}
+	}
+}
