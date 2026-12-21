@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **49 tables and 527 supported columns**. For the Supabase-managed
+The current inventory contains **49 tables and 529 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -1508,23 +1508,25 @@ policies and existing Data API roles have table privileges revoked.
 
 ### Table: `public.weekly_changes`
 
-**Purpose**: The athlete's answer to one change the app proposed for a week, such as "Back squat 185 to 190". One row per answer, so an undo knows the earlier target and another device does not offer the change again. It holds no reason, score, or Apple Health value.
+**Purpose**: The athlete's answer to one change the app proposed for a week, such as "Back squat 185 to 190" or a lighter week. One row per answer, so an undo knows what to restore and another device does not offer the change again. It holds no reason, score, or Apple Health value.
 
 | Column | Type | Null/default | Meaning | Sensitivity |
 |---|---|---|---|---|
 | `id` | `uuid` | not null; `gen_random_uuid()` | Resource identity | Operational |
 | `user_id` | `uuid` | not null | Authenticated owner | Account |
 | `week_start` | `date` | not null | Monday of the week the change is for | Health |
-| `kind` | `text` | not null | What changes; only `lift_target` | Operational |
+| `kind` | `text` | not null | What changes: `lift_target`, or `lighter_week` (063) | Operational |
 | `status` | `text` | not null | `accepted`, `skipped`, or `undone` | Health |
 | `program_workout_id` | `uuid` | nullable | The unit that held the exercise | Operational |
 | `program_exercise_id` | `uuid` | nullable | The program exercise the change is about | Operational |
 | `catalog_id` | `uuid` | nullable | Catalog exercise at answer time | Operational |
-| `exercise_name` | `text` | not null | Snapshot of the exercise's name | Health |
-| `from_reps` | `integer` | not null | Target reps before | Health |
+| `exercise_name` | `text` | not null | Snapshot of the exercise's name; empty for a lighter week | Health |
+| `from_reps` | `integer` | nullable | Target reps before; null for a lighter week | Health |
 | `from_weight` | `numeric(9,2)` | nullable | Target weight before, in the athlete's unit | Health |
-| `to_reps` | `integer` | not null | Target reps proposed | Health |
+| `to_reps` | `integer` | nullable | Target reps proposed; null for a lighter week | Health |
 | `to_weight` | `numeric(9,2)` | nullable | Target weight proposed | Health |
+| `workouts` | `jsonb` | nullable | Lighter week only: an array of the workouts it changed, each with its date and, per exercise, the sets it had and kept. `[]` when skipped | Health |
+| `removed_sets` | `jsonb` | nullable | Lighter week only: the removed `scheduled_sets` rows as they were, so an undo can put them back. Never returned by the API | Health |
 | `revision` | `bigint` | not null; `1` | Optimistic revision | Operational |
 | `created_at` | `timestamptz` | not null; `now()` | When the athlete answered | Operational |
 | `updated_at` | `timestamptz` | not null; `now()` | Latest mutation instant | Operational |
@@ -1532,13 +1534,14 @@ policies and existing Data API roles have table privileges revoked.
 **Current constraints and indexes**
 
 - PK `id`; FK `user_id → auth.users(id) ON DELETE CASCADE`; `program_workout_id → program_workouts(id)`, `program_exercise_id → program_exercises(id)`, and `catalog_id → exercise_catalog(id)`, all `ON DELETE SET NULL`. Same-owner program references are checked in DAO SQL.
-- Checks: `week_start` is a Monday; `kind = 'lift_target'`; `status` in the three values; reps 1–100; a weight is null or above 0; revision positive. "Current or next week" and the limit on one step depend on the request and are enforced by the API.
+- Checks: `week_start` is a Monday; `kind` in the two values; `weekly_changes_kind_shape_check` (063): a lift has both reps and neither JSON column, and a lighter week has no reps, weight, or program and catalog reference and both JSON columns as arrays; `status` in the three values; reps 1–100; a weight is null or above 0; revision positive. "Current or next week" and the limit on one step depend on the request and are enforced by the API.
 - Unique `idx_weekly_changes_one_answer(user_id, week_start, program_exercise_id) WHERE status <> 'undone'`: one answer per exercise and week, which may be given again after an undo.
+- Unique `idx_weekly_changes_one_lighter_week(user_id, week_start) WHERE kind = 'lighter_week' AND status <> 'undone'` (063): one lighter week answer per week, which may be given again after an undo.
 - `idx_weekly_changes_user_week(user_id, week_start, created_at)` for the owner's range read; `idx_weekly_changes_program_workout` and `idx_weekly_changes_program_exercise` for the set-null lookups when program rows are deleted.
 
-**Ownership/lifecycle**: Private to the authenticated owner. Inserted and undone under the `program:` then `schedule:` locks, in the same transaction as the targets they write. A program save that rewrites a unit deletes its exercise rows and so clears `program_exercise_id`; the same transaction points the answers of the running week at the new rows. A row is never deleted on its own. Removed with the account. RLS, Data API revocation, and runtime-role provisioning through `gym_pulse_private.secure_table`.
+**Ownership/lifecycle**: Private to the authenticated owner. Inserted and undone under the `program:` then `schedule:` locks, in the same transaction as the targets they write. A program save that rewrites a unit deletes its exercise rows and so clears `program_exercise_id`; the same transaction points the answers of the running week at the new rows. A lighter week row is written in the same transaction that deletes the sets it names; an undo, or a program save that lays one of its workouts out again, inserts them back where they still fit and marks the row `undone`. `removed_sets` is read with `jsonb_populate_recordset(NULL::scheduled_sets, ...)` and an explicit column list, so a column added to `scheduled_sets` later is simply not restored. A row is never deleted on its own. Removed with the account. RLS, Data API revocation, and runtime-role provisioning through `gym_pulse_private.secure_table`.
 
-**Migration source**: 062.
+**Migration source**: 062, 063.
 
 ### Table: `public.criteria_training_blocks`
 
@@ -2557,6 +2560,7 @@ Report one of:
 | 059 | Data only, no schema change. Removes the `day_participation` credit an unlinked Apple Health import (`source` `apple_health`, no `scheduled_workout_id`) gave a day with nothing else on it; a day left with neither opportunity nor participation is deleted. Ends with a postcondition check |
 | 061 | `sport_activity_health_sessions` (the Apple Health sessions attached to a sport log), `secure_table` provisioning; `sport_activities.started_at` (nullable). Additive; no row rewritten and no credit changed |
 | 062 | `weekly_changes` (the athlete's accepted, skipped, and undone answers to a week's proposed targets), checks, one-answer unique index, `secure_table` provisioning. Additive; no row rewritten |
+| 063 | `weekly_changes` may be a lighter week: `kind` allows `lighter_week`, the lift's reps become nullable, `workouts` and `removed_sets` (JSONB), a shape check per kind, one-lighter-week unique index. Additive; no row rewritten |
 
 ## 19. Decision summary
 

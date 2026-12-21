@@ -1594,6 +1594,40 @@ status, undone = call("POST", "/api/v1/weekly-changes/%s/undo" % change["id"], {
 check(status == 200 and undone["status"] == "undone" and push_weights() == {None}, "undo a weekly change", undone)
 status, listed = call("GET", "/api/v1/weekly-changes?from=%s&to=%s" % (monday.isoformat(), sunday.isoformat()))
 check(status == 200 and listed["weekly_changes"] == [undone], "weekly change list", listed)
+check(listed.get("kinds") == ["lift_target", "lighter_week"], "the kinds the server accepts", listed)
+
+# A lighter week (contract 1.29.0): next week's Push keeps 1 of its 2 sets,
+# refuses a stale revision first, and has both sets again after an undo.
+def push_week():
+    code, week = call("GET", "/api/v1/schedule?from=%s&to=%s" % (monday.isoformat(), sunday.isoformat()))
+    check(code == 200, "schedule of the lighter week", week)
+    return next(w for w in week["scheduled_workouts"] if w["program_workout_id"] == push["id"])
+
+planned = push_week()
+check(len(planned["required_sets"]) == 2, "Push holds two sets", planned)
+def lighter(key, revision):
+    return {"operation_key": key, "week_start": monday.isoformat(), "changes": [{"kind": "lighter_week", "answer": "accepted",
+        "workouts": [{"scheduled_workout_id": planned["id"], "expected_revision": revision, "exercises": [{"exercise_order": 1, "sets": 2, "keep": 1}]}]}]}
+key = "smoke-lighter-stale-" + run
+status, stale = call("POST", "/api/v1/weekly-changes", lighter(key, planned["revision"] + 1), key)
+check(status == 409 and stale["code"] == "WEEKLY_CHANGE_CONFLICT" and stale["details"]["reason"] == "target_changed"
+      and stale["details"]["scheduled_workout_id"] == planned["id"], "a lighter week against a stale workout", stale)
+key = "smoke-lighter-" + run
+status, accepted = call("POST", "/api/v1/weekly-changes", lighter(key, planned["revision"]), key)
+week_change = accepted["weekly_changes"][0] if status == 201 else {}
+check(status == 201 and week_change["kind"] == "lighter_week" and week_change["status"] == "accepted"
+      and week_change["workouts"][0]["exercises"] == [{"exercise_order": 1, "exercise_name": "Squat", "sets": 2, "keep": 1}], "accept a lighter week", accepted)
+lighter_push = push_week()
+check([s["set_index"] for s in lighter_push["required_sets"]] == [1] and lighter_push["revision"] == planned["revision"] + 1, "Push keeps its first set", lighter_push)
+status, replay = call("POST", "/api/v1/weekly-changes", lighter(key, planned["revision"]), key)
+check(status == 201 and replay == accepted and len(push_week()["required_sets"]) == 1, "lighter week replay", replay)
+status, lifts_only = call("GET", "/api/v1/weekly-changes?from=%s&to=%s" % (monday.isoformat(), sunday.isoformat()))
+check(status == 200 and lifts_only["weekly_changes"] == [undone], "an app that names no kinds reads lifts only", lifts_only)
+status, both = call("GET", "/api/v1/weekly-changes?from=%s&to=%s&kinds=lift_target,lighter_week" % (monday.isoformat(), sunday.isoformat()))
+check(status == 200 and week_change in both["weekly_changes"] and len(both["weekly_changes"]) == 2, "weekly change list with kinds", both)
+key = "smoke-lighter-undo-" + run
+status, restored = call("POST", "/api/v1/weekly-changes/%s/undo" % week_change["id"], {"operation_key": key, "expected_revision": week_change["revision"]}, key)
+check(status == 200 and restored["status"] == "undone" and [s["set_index"] for s in push_week()["required_sets"]] == [1, 2], "undo a lighter week", restored)
 
 # The active program cannot be removed; the replaced one can.
 status, conflict = call("DELETE", "/api/v1/programs/" + saved["id"])
@@ -1607,7 +1641,7 @@ print("OK")
 PY
 )
 if [ "$(echo "$oap_out" | tail -1)" = "OK" ]; then
-  ok "one active program: saved without starting; preview wrote nothing; start replayed; five weeks sat on their weekdays with no duplicates; a move changed one session, replayed, and refused a stale revision and a past date; a weekday edit kept unit ids and the moved session; a weekly change was accepted, replayed, refused twice, and undone (contract 1.28.0); the active program could not be removed and the replaced one could"
+  ok "one active program: saved without starting; preview wrote nothing; start replayed; five weeks sat on their weekdays with no duplicates; a move changed one session, replayed, and refused a stale revision and a past date; a weekday edit kept unit ids and the moved session; a weekly change was accepted, replayed, refused twice, and undone (contract 1.28.0); a lighter week refused a stale workout, removed one set, replayed, and put it back (contract 1.29.0); the active program could not be removed and the replaced one could"
 else
   bad "one active program acceptance failed" "$(echo "$oap_out" | tail -3 | head -c 600)"
 fi

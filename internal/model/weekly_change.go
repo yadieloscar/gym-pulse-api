@@ -9,7 +9,7 @@ import (
 )
 
 // WeeklyChangeKindLiftTarget is a new target for one exercise of the program:
-// the only kind of contract 1.28.0.
+// the only kind of contract 1.28.0. See lighter_week.go for the other.
 const WeeklyChangeKindLiftTarget = "lift_target"
 
 // The states of a weekly change. A client sends accepted or skipped.
@@ -78,9 +78,13 @@ type WeeklyChange struct {
 	ExerciseName      string     `json:"exercise_name"`
 	From              LiftTarget `json:"from"`
 	To                LiftTarget `json:"to"`
-	Revision          int64      `json:"revision"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	// Workouts is what a lighter week changed, in date order. It is absent on
+	// a lift, whose From and To say what changed; on a lighter week those two
+	// are zero.
+	Workouts  []LighterWorkout `json:"workouts,omitempty"`
+	Revision  int64            `json:"revision"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
 }
 
 // ProgramTarget is what an accepted change leaves in a program whose exercise
@@ -94,18 +98,44 @@ func (c WeeklyChange) ProgramTarget() LiftTarget {
 }
 
 // WeeklyChangesResponse is the body of GET and POST /weekly-changes.
-// WeeklyChanges is never nil.
+// WeeklyChanges is never nil. Kinds, on GET, are the kinds this server
+// accepts; a server older than contract 1.29.0 sends none.
 type WeeklyChangesResponse struct {
 	WeeklyChanges []WeeklyChange `json:"weekly_changes"`
+	Kinds         []string       `json:"kinds,omitempty"`
 }
 
-// WeeklyChangeAnswer is one change of an AnswerWeeklyChangesRequest.
+// WeeklyChangeAnswer is one change of an AnswerWeeklyChangesRequest. A lift
+// names ProgramExerciseID, From, and To; a lighter week names Workouts when it
+// is accepted and nothing more when it is skipped.
 type WeeklyChangeAnswer struct {
-	Kind              string     `json:"kind"`
-	Answer            string     `json:"answer"`
-	ProgramExerciseID uuid.UUID  `json:"program_exercise_id"`
-	From              LiftTarget `json:"from"`
-	To                LiftTarget `json:"to"`
+	Kind              string                 `json:"kind"`
+	Answer            string                 `json:"answer"`
+	ProgramExerciseID uuid.UUID              `json:"program_exercise_id"`
+	From              LiftTarget             `json:"from"`
+	To                LiftTarget             `json:"to"`
+	Workouts          []LighterWorkoutAnswer `json:"workouts,omitempty"`
+}
+
+// LighterWeek returns the request's lighter week answer, or nil.
+func (r AnswerWeeklyChangesRequest) LighterWeek() *WeeklyChangeAnswer {
+	for i := range r.Changes {
+		if r.Changes[i].Kind == WeeklyChangeKindLighterWeek {
+			return &r.Changes[i]
+		}
+	}
+	return nil
+}
+
+// Lifts returns the request's lift answers, in order.
+func (r AnswerWeeklyChangesRequest) Lifts() []WeeklyChangeAnswer {
+	lifts := make([]WeeklyChangeAnswer, 0, len(r.Changes))
+	for _, change := range r.Changes {
+		if change.Kind == WeeklyChangeKindLiftTarget {
+			lifts = append(lifts, change)
+		}
+	}
+	return lifts
 }
 
 // AnswerWeeklyChangesRequest is the body of POST /weekly-changes.
@@ -125,7 +155,18 @@ func (r AnswerWeeklyChangesRequest) Validate() error {
 		return validationError("changes", fmt.Sprintf("changes must hold 1 to %d items", MaxWeeklyChanges))
 	}
 	seen := make(map[uuid.UUID]bool, len(r.Changes))
+	lighterWeeks := 0
 	for i, change := range r.Changes {
+		if change.Kind == WeeklyChangeKindLighterWeek {
+			if err := change.validateLighterWeek(); err != nil {
+				err.Index = &i
+				return err
+			}
+			if lighterWeeks++; lighterWeeks > 1 {
+				return &ValidationError{Field: "kind", Message: "a week may be made lighter once per request", Index: &i}
+			}
+			continue
+		}
 		if err := change.validate(); err != nil {
 			err.Index = &i
 			return err
@@ -141,7 +182,7 @@ func (r AnswerWeeklyChangesRequest) Validate() error {
 func (a WeeklyChangeAnswer) validate() *ValidationError {
 	switch {
 	case a.Kind != WeeklyChangeKindLiftTarget:
-		return &ValidationError{Field: "kind", Message: "kind must be lift_target"}
+		return &ValidationError{Field: "kind", Message: "kind must be lift_target or lighter_week"}
 	case a.Answer != WeeklyChangeAccepted && a.Answer != WeeklyChangeSkipped:
 		return &ValidationError{Field: "answer", Message: "answer must be accepted or skipped"}
 	case a.ProgramExerciseID == uuid.Nil:
@@ -240,6 +281,8 @@ type WeeklyChangeConflictError struct {
 	Message           string
 	Reason            string
 	ProgramExerciseID *uuid.UUID
+	// ScheduledWorkoutID is the workout a lighter week could not change.
+	ScheduledWorkoutID *uuid.UUID
 }
 
 func (e *WeeklyChangeConflictError) Error() string { return e.Message }

@@ -143,7 +143,7 @@ version reads.
 
 **Sibling**: app spec 077, [amendment A1](../../../gym-pulse-app/specs/077-weekly-changes/spec.md)
 
-**Status**: Draft. It waits for the owner's pick of a drawing in the app spec. Nothing is built.
+**Status**: Approved 2026-12-21. The owner picked drawing B in the app spec; the contract is the same for every drawing.
 
 The app decides on the phone that a lighter week is worth proposing, because the signs include
 readiness and strain. The API applies the accepted one to the week, remembers the answer, and puts

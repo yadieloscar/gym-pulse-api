@@ -26,11 +26,19 @@ var storedWeeklyChange = model.WeeklyChange{ID: uuid.MustParse("6f1f0a0e-0000-40
 	Status: "accepted", ExerciseName: "Back squat", From: model.LiftTarget{TargetReps: 5}, To: model.LiftTarget{TargetReps: 6}, Revision: 1,
 	CreatedAt: time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)}
 
+var storedLighterWeek = model.WeeklyChange{ID: uuid.MustParse("6f1f0a0e-0000-4000-8000-000000000002"), WeekStart: "2026-12-21", Kind: "lighter_week",
+	Status: "accepted", Revision: 1, CreatedAt: storedWeeklyChange.CreatedAt, UpdatedAt: storedWeeklyChange.UpdatedAt,
+	Workouts: []model.LighterWorkout{{ScheduledWorkoutID: uuid.MustParse("6f1f0a0e-0000-4000-8000-00000000000a"), Date: "2026-12-23",
+		Exercises: []model.LighterExercise{{ExerciseOrder: 1, ExerciseName: "Back squat", Sets: 3, Keep: 2}}}}}
+
 func (s *weeklyChangeHandlerStore) Timezone(context.Context, uuid.UUID) (string, error) {
 	return "", nil
 }
 
-func (s *weeklyChangeHandlerStore) List(context.Context, uuid.UUID, string, string) ([]model.WeeklyChange, error) {
+func (s *weeklyChangeHandlerStore) List(_ context.Context, _ uuid.UUID, _, _ string, kinds []string) ([]model.WeeklyChange, error) {
+	if len(kinds) == 2 {
+		return []model.WeeklyChange{storedWeeklyChange, storedLighterWeek}, s.err
+	}
 	return []model.WeeklyChange{storedWeeklyChange}, s.err
 }
 
@@ -69,8 +77,20 @@ func TestWeeklyChangeHandlerShapes(t *testing.T) {
 
 	listed := httptest.NewRecorder()
 	h.List(listed, guidedHandlerRequest(t, http.MethodGet, "/?from=2026-12-01&to=2026-12-31", nil, uuid.New(), "", nil))
-	if got := strings.TrimSpace(listed.Body.String()); listed.Code != http.StatusOK || got != `{"weekly_changes":[`+item+`]}` {
+	const kinds = `,"kinds":["lift_target","lighter_week"]}`
+	if got := strings.TrimSpace(listed.Body.String()); listed.Code != http.StatusOK || got != `{"weekly_changes":[`+item+`]`+kinds {
 		t.Fatalf("list = %d %s", listed.Code, got)
+	}
+	// A lighter week is read only when asked for, and names no lift.
+	const lighter = `{"id":"6f1f0a0e-0000-4000-8000-000000000002","week_start":"2026-12-21","kind":"lighter_week","status":"accepted",` +
+		`"program_workout_id":null,"program_exercise_id":null,"catalog_id":null,"exercise_name":"",` +
+		`"from":{"target_reps":0,"target_weight":null},"to":{"target_reps":0,"target_weight":null},` +
+		`"workouts":[{"scheduled_workout_id":"6f1f0a0e-0000-4000-8000-00000000000a","date":"2026-12-23","exercises":[{"exercise_order":1,"exercise_name":"Back squat","sets":3,"keep":2}]}],` +
+		`"revision":1,"created_at":"2026-12-21T08:00:00Z","updated_at":"2026-12-21T08:00:00Z"}`
+	both := httptest.NewRecorder()
+	h.List(both, guidedHandlerRequest(t, http.MethodGet, "/?from=2026-12-01&to=2026-12-31&kinds=lift_target,lighter_week", nil, uuid.New(), "", nil))
+	if got := strings.TrimSpace(both.Body.String()); both.Code != http.StatusOK || got != `{"weekly_changes":[`+item+`,`+lighter+`]`+kinds {
+		t.Fatalf("list with kinds = %d %s", both.Code, got)
 	}
 
 	answered := httptest.NewRecorder()
@@ -112,6 +132,17 @@ func TestWeeklyChangeHandlerErrors(t *testing.T) {
 	assertGuidedStatus(t, http.StatusNotFound, func(w http.ResponseWriter) {
 		newHandler(&model.NotFoundError{Message: "weekly change not found"}).Undo(w, guidedHandlerRequest(t, http.MethodPost, "/", map[string]any{"operation_key": "k", "expected_revision": 1}, uuid.New(), "k", params))
 	})
+	assertGuidedStatus(t, http.StatusUnprocessableEntity, func(w http.ResponseWriter) {
+		newHandler(nil).List(w, guidedHandlerRequest(t, http.MethodGet, "/?from=2026-12-01&to=2026-12-31&kinds=move", nil, uuid.New(), "", nil))
+	})
+	workout := uuid.New()
+	started := httptest.NewRecorder()
+	newHandler(&model.WeeklyChangeConflictError{Reason: model.WeeklyChangeReasonAlreadyStarted, Message: "the workout has already started", ScheduledWorkoutID: &workout}).
+		Answer(started, guidedHandlerRequest(t, http.MethodPost, "/", weeklyAnswerBody(t), uuid.New(), "k1", nil))
+	wantStarted := `{"error":"the workout has already started","code":"WEEKLY_CHANGE_CONFLICT","details":{"program_exercise_id":null,"reason":"already_started","scheduled_workout_id":"` + workout.String() + `"}}`
+	if got := strings.TrimSpace(started.Body.String()); started.Code != http.StatusConflict || got != wantStarted {
+		t.Fatalf("conflict = %d %s, want %s", started.Code, got, wantStarted)
+	}
 	rec := httptest.NewRecorder()
 	newHandler(conflict).Answer(rec, guidedHandlerRequest(t, http.MethodPost, "/", weeklyAnswerBody(t), uuid.New(), "k1", nil))
 	want := `{"error":"this week's target changed","code":"WEEKLY_CHANGE_CONFLICT","details":{"program_exercise_id":"` + exercise.String() + `","reason":"target_changed"}}`

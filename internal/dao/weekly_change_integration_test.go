@@ -260,7 +260,7 @@ func TestWeeklyChangeSurvivesProgramSave(t *testing.T) {
 			f.expectTargets(t, program.ID, thursdayThisWeek, "Row", lift(10))
 			f.expectTargets(t, program.ID, "2026-11-26", "Back squat", lift(5))
 
-			changes, err := NewWeeklyChangeDAO(f.pool).List(f.ctx, f.userID, fillToday, fillToday)
+			changes, err := NewWeeklyChangeDAO(f.pool).List(f.ctx, f.userID, fillToday, fillToday, model.WeeklyChangeKinds)
 			if err != nil || len(changes) != 2 {
 				t.Fatalf("changes = %+v, err = %v", changes, err)
 			}
@@ -298,7 +298,7 @@ func TestWeeklyChangesArePrivateToTheirOwner(t *testing.T) {
 	if _, err := other.undo(change, saveNoon); !errors.As(err, &missing) {
 		t.Fatalf("foreign change: err = %v, want not found", err)
 	}
-	listed, err := NewWeeklyChangeDAO(f.pool).List(f.ctx, other.userID, "2026-01-01", "2026-12-31")
+	listed, err := NewWeeklyChangeDAO(f.pool).List(f.ctx, other.userID, "2026-01-01", "2026-12-31", model.WeeklyChangeKinds)
 	if err != nil || listed == nil || len(listed) != 0 {
 		t.Fatalf("foreign list = %#v, err = %v", listed, err)
 	}

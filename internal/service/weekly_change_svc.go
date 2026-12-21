@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -16,8 +18,10 @@ import (
 // week. The client proposes them; no rule and no reason lives here. See
 // docs/CONTRACTS.md "Weekly changes".
 type WeeklyChangeService interface {
-	// List returns the answers of weeks that start within from..to.
-	List(ctx context.Context, userID uuid.UUID, from, to string) (*model.WeeklyChangesResponse, error)
+	// List returns the answers of weeks that start within from..to. kinds is
+	// the comma-separated kinds to read; empty reads lifts only, so a client
+	// older than contract 1.29.0 never receives a kind it cannot read.
+	List(ctx context.Context, userID uuid.UUID, from, to, kinds string) (*model.WeeklyChangesResponse, error)
 	// Answer applies the accepted changes and remembers the skipped ones, all
 	// or nothing. The week must be the athlete's current or next one.
 	Answer(ctx context.Context, userID uuid.UUID, req model.AnswerWeeklyChangesRequest) (*model.WeeklyChangesResponse, error)
@@ -36,7 +40,16 @@ func NewWeeklyChangeService(changes dao.WeeklyChangeDAO, v *validator.Validate) 
 	return &weeklyChangeService{changes: changes, validator: v, now: time.Now}
 }
 
-func (s *weeklyChangeService) List(ctx context.Context, userID uuid.UUID, from, to string) (*model.WeeklyChangesResponse, error) {
+func (s *weeklyChangeService) List(ctx context.Context, userID uuid.UUID, from, to, kinds string) (*model.WeeklyChangesResponse, error) {
+	wanted := []string{model.WeeklyChangeKindLiftTarget}
+	if kinds != "" {
+		wanted = strings.Split(kinds, ",")
+		for _, kind := range wanted {
+			if !slices.Contains(model.WeeklyChangeKinds, kind) {
+				return nil, &model.ValidationError{Message: "kinds must be a comma-separated list of lift_target and lighter_week", Field: "kinds"}
+			}
+		}
+	}
 	fromDate, err := model.ParseDate(from)
 	if err != nil {
 		return nil, &model.ValidationError{Message: "from must be YYYY-MM-DD", Field: "from"}
@@ -51,11 +64,11 @@ func (s *weeklyChangeService) List(ctx context.Context, userID uuid.UUID, from, 
 	if toDate.After(fromDate.AddDate(0, 0, model.MaxWeeklyChangesRangeDays-1)) {
 		return nil, &model.ValidationError{Message: fmt.Sprintf("date range must not exceed %d inclusive days", model.MaxWeeklyChangesRangeDays), Field: "range"}
 	}
-	changes, err := s.changes.List(ctx, userID, from, to)
+	changes, err := s.changes.List(ctx, userID, from, to, wanted)
 	if err != nil {
 		return nil, err
 	}
-	return &model.WeeklyChangesResponse{WeeklyChanges: changes}, nil
+	return &model.WeeklyChangesResponse{WeeklyChanges: changes, Kinds: model.WeeklyChangeKinds}, nil
 }
 
 func (s *weeklyChangeService) Answer(ctx context.Context, userID uuid.UUID, req model.AnswerWeeklyChangesRequest) (*model.WeeklyChangesResponse, error) {

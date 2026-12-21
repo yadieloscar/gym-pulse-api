@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ type weeklyChangeStore struct {
 	timezone string
 	err      error
 	listed   [2]string
+	kinds    []string
 	records  []model.IdempotencyRecord
 	undone   uuid.UUID
 }
@@ -25,8 +27,8 @@ func (s *weeklyChangeStore) Timezone(context.Context, uuid.UUID) (string, error)
 	return s.timezone, s.err
 }
 
-func (s *weeklyChangeStore) List(_ context.Context, _ uuid.UUID, from, to string) ([]model.WeeklyChange, error) {
-	s.listed = [2]string{from, to}
+func (s *weeklyChangeStore) List(_ context.Context, _ uuid.UUID, from, to string, kinds []string) ([]model.WeeklyChange, error) {
+	s.listed, s.kinds = [2]string{from, to}, kinds
 	return []model.WeeklyChange{}, s.err
 }
 
@@ -125,19 +127,51 @@ func TestWeeklyChangeUndo(t *testing.T) {
 func TestWeeklyChangeList(t *testing.T) {
 	store := &weeklyChangeStore{}
 	svc := weeklyChangeServiceAt(store, sundayNight)
-	got, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31")
+	got, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31", "")
 	if err != nil || got.WeeklyChanges == nil || store.listed != [2]string{"2026-01-01", "2026-12-31"} {
 		t.Fatalf("got = %+v, err = %v, listed = %v", got, err, store.listed)
+	}
+	// An app older than contract 1.29.0 names no kinds and reads lifts only.
+	if !slices.Equal(store.kinds, []string{"lift_target"}) || !slices.Equal(got.Kinds, []string{"lift_target", "lighter_week"}) {
+		t.Fatalf("asked for %v, told %v", store.kinds, got.Kinds)
+	}
+	if _, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31", "lift_target,lighter_week"); err != nil || !slices.Equal(store.kinds, []string{"lift_target", "lighter_week"}) {
+		t.Fatalf("err = %v, asked for %v", err, store.kinds)
+	}
+	if _, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31", "lift_target,move"); validationField(t, err) != "kinds" {
+		t.Fatalf("err = %v", err)
 	}
 	for _, tc := range []struct{ from, to, field string }{
 		{"", "2026-12-31", "from"}, {"2026-01-01", "x", "to"}, {"2026-02-01", "2026-01-01", "to"}, {"2025-01-01", "2026-12-31", "range"},
 	} {
-		if _, err := svc.List(t.Context(), uuid.New(), tc.from, tc.to); validationField(t, err) != tc.field {
+		if _, err := svc.List(t.Context(), uuid.New(), tc.from, tc.to, ""); validationField(t, err) != tc.field {
 			t.Errorf("%s..%s: err = %v, want field %s", tc.from, tc.to, err, tc.field)
 		}
 	}
 	store.err = errors.New("database is away")
-	if _, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31"); !errors.Is(err, store.err) {
+	if _, err := svc.List(t.Context(), uuid.New(), "2026-01-01", "2026-12-31", ""); !errors.Is(err, store.err) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestWeeklyChangeLighterWeekReachesTheStore(t *testing.T) {
+	store := &weeklyChangeStore{timezone: "America/New_York"}
+	svc := weeklyChangeServiceAt(store, sundayNight)
+	lighter := model.AnswerWeeklyChangesRequest{OperationKey: "key", WeekStart: "2026-12-21", Changes: []model.WeeklyChangeAnswer{{
+		Kind: model.WeeklyChangeKindLighterWeek, Answer: model.WeeklyChangeAccepted,
+		Workouts: []model.LighterWorkoutAnswer{{ScheduledWorkoutID: uuid.New(), ExpectedRevision: 1, Exercises: []model.LighterExerciseAnswer{{ExerciseOrder: 1, Sets: 3, Keep: 2}}}},
+	}}}
+	if _, err := svc.Answer(t.Context(), uuid.New(), lighter); err != nil || len(store.records) != 1 {
+		t.Fatalf("err = %v, calls = %d", err, len(store.records))
+	}
+	// Another number of sets kept is another request.
+	lighter.Changes[0].Workouts[0].Exercises[0].Keep = 1
+	lighter.Changes[0].Workouts[0].Exercises[0].Sets = 2
+	if _, err := svc.Answer(t.Context(), uuid.New(), lighter); err != nil || store.records[0].RequestHash == store.records[1].RequestHash {
+		t.Fatalf("err = %v, records = %+v", err, store.records)
+	}
+	lighter.Changes[0].Workouts[0].Exercises[0].Keep = 2
+	if _, err := svc.Answer(t.Context(), uuid.New(), lighter); validationField(t, err) != "keep" || len(store.records) != 2 {
+		t.Fatalf("err = %v, calls = %d", err, len(store.records))
 	}
 }

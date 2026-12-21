@@ -19,22 +19,23 @@ func NewWeeklyChangeHandler(svc service.WeeklyChangeService) *WeeklyChangeHandle
 
 // List godoc
 // @Summary     List the athlete's answers to weekly changes
-// @Description Returns the accepted, skipped, and undone changes of weeks whose Monday falls within from..to, oldest first.
+// @Description Returns the accepted, skipped, and undone changes of weeks whose Monday falls within from..to, oldest first, and the kinds this server accepts. Lifts only unless kinds asks for more.
 // @Tags        schedule
 // @Param       from query string true "First date, YYYY-MM-DD"
 // @Param       to   query string true "Last date, YYYY-MM-DD"
+// @Param       kinds query string false "Comma-separated kinds to read: lift_target, lighter_week. Default lift_target"
 // @Success     200 {object} model.WeeklyChangesResponse
 // @Failure     422 {object} map[string]string
 // @Security    BearerAuth
 // @Router      /api/v1/weekly-changes [get]
 func (h *WeeklyChangeHandler) List(w http.ResponseWriter, r *http.Request) {
-	changes, err := h.svc.List(r.Context(), middleware.MustGetUserID(r.Context()), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	changes, err := h.svc.List(r.Context(), middleware.MustGetUserID(r.Context()), r.URL.Query().Get("from"), r.URL.Query().Get("to"), r.URL.Query().Get("kinds"))
 	respond(w, changes, err, http.StatusOK)
 }
 
 // Answer godoc
 // @Summary     Accept or skip changes to a week
-// @Description Applies the accepted changes to the week's unstarted workouts and the program, and remembers the skipped ones. All or nothing. See docs/CONTRACTS.md "Weekly changes".
+// @Description Applies the accepted changes to the week's unstarted workouts and the program, and remembers the skipped ones. An accepted lighter week removes the last sets of the workouts it names. All or nothing. See docs/CONTRACTS.md "Weekly changes".
 // @Tags        schedule
 // @Accept      json
 // @Produce     json
@@ -57,7 +58,7 @@ func (h *WeeklyChangeHandler) Answer(w http.ResponseWriter, r *http.Request) {
 
 // Undo godoc
 // @Summary     Undo one weekly change
-// @Description Restores the earlier target wherever it is still the one the change wrote, until a workout of the week with the exercise has started.
+// @Description Restores the earlier target wherever it is still the one the change wrote, until a workout of the week with the exercise has started. For a lighter week it puts the removed sets back into the workouts that have not started.
 // @Tags        schedule
 // @Accept      json
 // @Produce     json

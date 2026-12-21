@@ -513,14 +513,15 @@ func readExportExerciseNotes(ctx context.Context, tx pgx.Tx, userID uuid.UUID, o
 
 func readExportWeeklyChanges(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *model.DataExport) error {
 	rows, err := tx.Query(ctx, `
-		SELECT to_char(week_start, 'YYYY-MM-DD'), exercise_name, status, from_reps, from_weight, to_reps, to_weight, created_at, updated_at
+		SELECT to_char(week_start, 'YYYY-MM-DD'), kind, exercise_name, status,
+		       COALESCE(from_reps, 0), from_weight, COALESCE(to_reps, 0), to_weight, workouts, created_at, updated_at
 		FROM weekly_changes WHERE user_id=$1 ORDER BY week_start, created_at, exercise_name, id`, userID)
 	if err != nil {
 		return fmt.Errorf("querying export weekly changes: %w", err)
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.ExportWeeklyChange, error) {
 		var c model.ExportWeeklyChange
-		err := row.Scan(&c.WeekStart, &c.ExerciseName, &c.Status, &c.From.TargetReps, &c.From.TargetWeight, &c.To.TargetReps, &c.To.TargetWeight, &c.CreatedAt, &c.UpdatedAt)
+		err := row.Scan(&c.WeekStart, &c.Kind, &c.ExerciseName, &c.Status, &c.From.TargetReps, &c.From.TargetWeight, &c.To.TargetReps, &c.To.TargetWeight, &c.Workouts, &c.CreatedAt, &c.UpdatedAt)
 		return c, err
 	})
 	if err != nil {
