@@ -113,17 +113,20 @@ func (r *weeklyChangeDAO) Answer(ctx context.Context, userID uuid.UUID, request 
 	if err != nil {
 		return nil, err
 	}
+	// The lighter week first: it is checked against the revisions the app read,
+	// and a lift change in the same request moves those on. The sets it removes
+	// take their target from the kept ones when they come back, so nothing is
+	// lost by removing them before the lifts are written.
+	lighter, err := applyLighterWeek(ctx, tx, userID, request, weekEnd, now)
+	if err != nil {
+		return nil, err
+	}
 	// A request that only answers a lighter week reads nothing about lifts.
 	var lifts map[uuid.UUID]model.ProgramLift
 	if len(exerciseIDs) > 0 {
 		if lifts, err = applyLiftTargets(ctx, tx, userID, request.WeekStart, weekEnd, liftAnswers, exerciseIDs, now); err != nil {
 			return nil, err
 		}
-	}
-	// After the lifts, so a removed set is remembered with its new target.
-	lighter, err := applyLighterWeek(ctx, tx, userID, request, weekEnd, now)
-	if err != nil {
-		return nil, err
 	}
 	changes, err := insertWeeklyChanges(ctx, tx, userID, request, lifts, lighter)
 	if err != nil {
