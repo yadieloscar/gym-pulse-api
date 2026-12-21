@@ -54,7 +54,8 @@ func (s *weeklyChangeHandlerStore) Undo(context.Context, uuid.UUID, uuid.UUID, i
 func weeklyAnswerBody(t *testing.T) map[string]any {
 	t.Helper()
 	return map[string]any{"operation_key": "k1", "week_start": thisMonday(0), "reason": "readiness 41", "changes": []map[string]any{{
-		"kind": "lift_target", "answer": "accepted", "program_exercise_id": uuid.NewString(), "readiness": 41,
+		// A fixed id: the shape test looks for "41" in what reached the service, and a random id can hold it.
+		"kind": "lift_target", "answer": "accepted", "program_exercise_id": "6f1f0a0e-0000-4000-8000-000000000002", "readiness": 41,
 		"from": map[string]any{"target_reps": 5, "target_weight": nil}, "to": map[string]any{"target_reps": 5, "target_weight": 190},
 	}}}
 }
