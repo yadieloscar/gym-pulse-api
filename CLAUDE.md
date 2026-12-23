@@ -35,9 +35,8 @@ a `//go:build integration` file so it runs there instead of silently skipping.
 
 ## Go Development Conventions
 
-Follow the Google Go Style Guide at all times:
-Read `.agents/skills/google-go-style/SKILL.md` for the reusable standards workflow and official
-sources. The conventions below include GymPulse-specific requirements.
+Follow the [Google Go Style Guide](https://google.github.io/styleguide/go/) at all times. The conventions below
+include GymPulse-specific requirements.
 
 - **Receiver Names:** Use 1-2 letter lowercase receiver names (e.g. `s` for Service, `r` for Repository/DAO, `h` for Handler). Avoid generic names like `this` or `self`.
 - **Context Handling:** Pass `context.Context` as the first parameter to functions that make network, DB, or concurrent calls. Name the parameter `ctx`.
