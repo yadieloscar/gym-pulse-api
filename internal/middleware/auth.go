@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"strings"
@@ -31,6 +32,7 @@ var (
 	errUnexpectedSignMethod = errors.New("unexpected signing method")
 	errJWKSStatus           = errors.New("unexpected JWKS status code")
 	errJWKSKeyNotFound      = errors.New("key not found in JWKS")
+	errJWKSUnavailable      = errors.New("JWKS unavailable")
 	errMissingKidHeader     = errors.New("missing kid header in token")
 	errUnexpectedSigningAlg = errors.New("unexpected signing method alg")
 )
@@ -68,9 +70,12 @@ type keyCache struct {
 	missing     map[string]time.Time
 	lastFetch   time.Time
 	lastAttempt time.Time
-	client      *http.Client
-	now         func() time.Time
-	mutex       sync.RWMutex
+	// refreshErr is the outcome of the latest refresh attempt; nil after a
+	// successful one.
+	refreshErr error
+	client     *http.Client
+	now        func() time.Time
+	mutex      sync.RWMutex
 }
 
 const (
@@ -81,7 +86,12 @@ const (
 	// Supabase's JWKS edge cache is ten minutes. Do not retain keys longer
 	// locally or a revoked signing key can remain trusted after Supabase has
 	// stopped advertising it.
-	jwksCacheTTL        = 10 * time.Minute
+	jwksCacheTTL = 10 * time.Minute
+	// How long a key already held stays trusted while the issuer's key set
+	// cannot be read. An issuer outage must not sign every athlete out, but a
+	// key the issuer has withdrawn must not stay trusted for long either; one
+	// hour is the default lifetime of a Supabase access token.
+	jwksStaleGrace      = time.Hour
 	jwksRefreshCooldown = time.Minute
 	jwksHTTPTimeout     = 5 * time.Second
 	jwksMaxBodyBytes    = 1 << 20
@@ -115,12 +125,34 @@ func (c *keyCache) getPublicKey(ctx context.Context, jwksURL string, kid string)
 	if until := c.missing[kid]; !until.IsZero() && now.Before(until) {
 		return cachedKey{}, fmt.Errorf("%w: %s", errJWKSKeyNotFound, kid)
 	}
-	if !c.lastAttempt.IsZero() && now.Sub(c.lastAttempt) < jwksRefreshCooldown {
+	inCooldown := !c.lastAttempt.IsZero() && now.Sub(c.lastAttempt) < jwksRefreshCooldown
+	if !inCooldown {
+		c.lastAttempt = now
+		c.refreshErr = c.refresh(ctx, jwksURL, now)
+	}
+
+	if c.refreshErr != nil {
+		// The key set could not be read, so nothing is known about this kid.
+		// Answering "key not found" would be a 401, and the app signs the
+		// athlete out on a 401. Keep trusting a key we already hold for a
+		// bounded time, and otherwise report the outage as an outage.
+		if key, ok = c.keys[kid]; ok && now.Sub(c.lastFetch) < jwksStaleGrace {
+			return validateCachedAlgorithm(key, kid)
+		}
+		return cachedKey{}, fmt.Errorf("%w: %w", errJWKSUnavailable, c.refreshErr)
+	}
+
+	key, ok = c.keys[kid]
+	if !ok {
 		c.missing[kid] = c.lastAttempt.Add(jwksRefreshCooldown)
 		return cachedKey{}, fmt.Errorf("%w: %s", errJWKSKeyNotFound, kid)
 	}
-	c.lastAttempt = now
+	return validateCachedAlgorithm(key, kid)
+}
 
+// refresh replaces the cached key set with the one the issuer serves now. The
+// caller holds the write lock. On any failure the cache is left as it was.
+func (c *keyCache) refresh(ctx context.Context, jwksURL string, now time.Time) error {
 	// The refresh serves every request, not just this caller's: a client that
 	// disconnects must not fail it and start the cooldown for everyone else.
 	// Keep the caller's values, drop its cancellation, and bound the fetch.
@@ -128,21 +160,21 @@ func (c *keyCache) getPublicKey(ctx context.Context, jwksURL string, kid string)
 	defer cancel()
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, jwksURL, nil)
 	if err != nil {
-		return cachedKey{}, fmt.Errorf("building JWKS request: %w", err)
+		return fmt.Errorf("building JWKS request: %w", err)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return cachedKey{}, fmt.Errorf("fetching JWKS: %w", err)
+		return fmt.Errorf("fetching JWKS: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return cachedKey{}, fmt.Errorf("%w: %d", errJWKSStatus, resp.StatusCode)
+		return fmt.Errorf("%w: %d", errJWKSStatus, resp.StatusCode)
 	}
 
 	var jwks JWKS
 	if err := json.NewDecoder(io.LimitReader(resp.Body, jwksMaxBodyBytes)).Decode(&jwks); err != nil {
-		return cachedKey{}, fmt.Errorf("decoding JWKS: %w", err)
+		return fmt.Errorf("decoding JWKS: %w", err)
 	}
 
 	newKeys := make(map[string]cachedKey)
@@ -209,13 +241,7 @@ func (c *keyCache) getPublicKey(ctx context.Context, jwksURL string, kid string)
 	c.keys = newKeys
 	c.lastFetch = now
 	c.missing = make(map[string]time.Time)
-
-	key, ok = c.keys[kid]
-	if !ok {
-		c.missing[kid] = now.Add(jwksRefreshCooldown)
-		return cachedKey{}, fmt.Errorf("%w: %s", errJWKSKeyNotFound, kid)
-	}
-	return validateCachedAlgorithm(key, kid)
+	return nil
 }
 
 func validateCachedAlgorithm(key cachedKey, kid string) (cachedKey, error) {
@@ -309,6 +335,13 @@ func AuthMiddlewareWithConfig(cfg AuthConfig) func(http.Handler) http.Handler {
 				}
 				return []byte(cfg.JWTSecret), nil
 			}, options...)
+			if errors.Is(err, errJWKSUnavailable) {
+				// The token was not judged: the issuer's keys could not be
+				// read. A 401 here would make the app sign the athlete out.
+				slog.WarnContext(r.Context(), "signing keys unavailable; request not authenticated", "error", err)
+				writeActiveUserError(w, http.StatusServiceUnavailable, "authentication service temporarily unavailable", "AUTHENTICATION_UNAVAILABLE")
+				return
+			}
 			if err != nil || !token.Valid {
 				writeAuthError(w, "invalid or expired token", true)
 				return

@@ -443,8 +443,8 @@ func TestAuthMiddleware_AsymmetricJWKS(t *testing.T) {
 		rec := httptest.NewRecorder()
 		errHandler.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("expected status 401, got %d", rec.Code)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("expected status 503, got %d", rec.Code)
 		}
 	})
 
@@ -486,8 +486,8 @@ func TestAuthMiddleware_AsymmetricJWKS(t *testing.T) {
 		rec := httptest.NewRecorder()
 		errHandler.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("expected status 401, got %d", rec.Code)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("expected status 503, got %d", rec.Code)
 		}
 	})
 }
@@ -533,5 +533,97 @@ func TestJWKSRefreshSurvivesCallerCancellation(t *testing.T) {
 	}
 	if _, err := cache.getPublicKey(context.Background(), "https://jwks.example.test", "current"); err != nil {
 		t.Fatalf("getPublicKey(valid kid) after a canceled caller: %v", err)
+	}
+}
+
+// An issuer outage must not look like a bad token: the app signs the athlete
+// out on a 401 and loses what it had not yet synced.
+func TestJWKSOutageServesHeldKeyThenReportsUnavailable(t *testing.T) {
+	now := time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)
+	body := `{"keys":[{"kty":"RSA","kid":"current","n":"AQ","e":"Aw","alg":"RS256"}]}`
+	var down atomic.Bool
+	var calls atomic.Int32
+	client := &http.Client{Transport: middlewareRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if down.Load() {
+			return nil, errors.New("connection refused")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	cache := &keyCache{
+		keys:    map[string]cachedKey{},
+		missing: map[string]time.Time{},
+		client:  client,
+		now:     func() time.Time { return now },
+	}
+	get := func(kid string) error {
+		_, err := cache.getPublicKey(context.Background(), "https://jwks.example.test", kid)
+		return err
+	}
+
+	if err := get("current"); err != nil {
+		t.Fatalf("getPublicKey(current) before the outage: %v", err)
+	}
+
+	down.Store(true)
+	now = now.Add(jwksCacheTTL)
+	if err := get("current"); err != nil {
+		t.Errorf("getPublicKey(current) on a failed refresh = %v, want the held key", err)
+	}
+	if err := get("other"); !errors.Is(err, errJWKSUnavailable) {
+		t.Errorf("getPublicKey(other) on a failed refresh = %v, want %v", err, errJWKSUnavailable)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("JWKS fetch count inside the cooldown = %d, want 2", got)
+	}
+
+	now = now.Add(jwksStaleGrace)
+	if err := get("current"); !errors.Is(err, errJWKSUnavailable) {
+		t.Errorf("getPublicKey(current) past the grace period = %v, want %v", err, errJWKSUnavailable)
+	}
+
+	down.Store(false)
+	now = now.Add(jwksRefreshCooldown)
+	if err := get("current"); err != nil {
+		t.Errorf("getPublicKey(current) after recovery: %v", err)
+	}
+	if err := get("other"); !errors.Is(err, errJWKSKeyNotFound) {
+		t.Errorf("getPublicKey(other) after recovery = %v, want %v", err, errJWKSKeyNotFound)
+	}
+}
+
+func TestAuthMiddleware_JWKSOutageIs503NotSignOut(t *testing.T) {
+	installHTTPResponse(t, http.StatusBadGateway, "upstream down")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generating EC key: %v", err)
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{"sub": uuid.NewString(), "exp": time.Now().Add(time.Hour).Unix()})
+	token.Header["kid"] = "ec-key-id"
+	signed, err := token.SignedString(key)
+	if err != nil {
+		t.Fatalf("signing token: %v", err)
+	}
+	handler := AuthMiddleware("", "https://jwks.example.test")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("handler ran without a verified token")
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+	req.Header.Set("Authorization", "Bearer "+signed)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "" {
+		t.Errorf("WWW-Authenticate = %q, want none", got)
+	}
+	var payload map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatalf("decoding body: %v", err)
+	}
+	if payload["code"] != "AUTHENTICATION_UNAVAILABLE" {
+		t.Errorf("code = %q, want AUTHENTICATION_UNAVAILABLE", payload["code"])
 	}
 }
