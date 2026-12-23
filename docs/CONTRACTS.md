@@ -36,6 +36,9 @@
   failed validation or its subject no longer exists. Clients branch on `code`
   and the challenge, never on the message text. A transient identity-check
   failure is `503 AUTHENTICATION_UNAVAILABLE` and must not sign the user out.
+  The same `503` is returned when the issuer's signing keys cannot be read and
+  the token's key is not already held: the token was not judged, so it is not a
+  `401`. A key already held stays trusted for up to one hour of such an outage.
 - Contract 1.10.0 (additive): a deployment may set `ALLOWED_USER_IDS` to keep
   itself private. A valid token whose `sub` is not on that list gets
   `403 { "error": "<message>", "code": "ACCOUNT_NOT_ALLOWED" }` on every
