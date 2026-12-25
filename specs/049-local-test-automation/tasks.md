@@ -6,7 +6,7 @@
 - [x] T002 Step list checked against `ci.yml` (FR-002)
 - [x] T003 Record per commit, dirty marker, not-run and not-verified lists (FR-005, FR-012)
 - [x] T004 `AGENTS.md` and `CLAUDE.md` name the gate (FR-013)
-- [ ] T005 A passing run on a clean commit (blocked: gitleaks is not installed on the owner's Mac)
+- [x] T005 A passing run on a clean commit (2026-12-25, b71f0ca, after gitleaks was installed)
 
 ## Later slices (not started)
 
