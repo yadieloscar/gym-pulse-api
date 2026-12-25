@@ -38,6 +38,20 @@ For documentation/workflow-only changes, validate the edited skills, links, mirr
 `git diff --check`; run the parent context lint when available. The application gates below apply
 when code, dependencies, configuration, or executable behavior changes.
 
+Before every push of such a change, run the gate on the committed result and push only when it
+passes:
+
+```bash
+./scripts/gate.sh
+```
+
+It runs every step of the `ci` job in `.github/workflows/ci.yml` (secret scan, Swagger drift,
+database design, contract drift, lint, build, govulncheck, tests, and the 90% coverage gate), fails
+on a missing tool instead of skipping, and writes a record for the commit. It fails when `ci.yml`
+and the script list different steps, so change both together. It does not run the `container-scan`
+or `smoke` jobs yet; the commands below still cover those, by the change that needs them. Report
+anything the gate did not run as unverified.
+
 ```bash
 golangci-lint run # when available; mirrors the CI lint policy
 go test ./...

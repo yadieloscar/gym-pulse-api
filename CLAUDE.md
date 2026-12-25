@@ -5,6 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
+# Run every step of the CI `ci` job locally and record the result for the commit.
+# Required before a push; see AGENTS.md.
+./scripts/gate.sh
+
 # Run unit tests
 go test -v ./...
 
