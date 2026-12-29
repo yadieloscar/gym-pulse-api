@@ -471,7 +471,7 @@ goal-based workout session.
 |---|---|---|---|---|
 | `id` | `uuid` | not null; generated | Performed-set identity | Health |
 | `day_log_id` | `uuid` | nullable | Legacy parent | Health |
-| `exercise_id` | `uuid` | nullable | Legacy exercise provenance | Health |
+| `exercise_id` | `uuid` | nullable | Legacy exercise provenance; `NULL` for an exercise added during an off-plan workout (spec 050), an imported set, and a set whose saved exercise was deleted | Health |
 | `set_index` | `integer` | not null | One-based set order | Health |
 | `target_reps` | `integer` | nullable | Captured repetition target | Health |
 | `target_weight` | `numeric(7,2)` | nullable | Captured weight target | Health |
@@ -495,7 +495,9 @@ goal-based workout session.
 - Primary key: `id`.
 - FKs: `day_log_id → day_logs CASCADE`, `workout_session_id → workout_sessions CASCADE`,
   `exercise_id → exercises SET NULL`, `scheduled_set_id → scheduled_sets SET NULL`.
-- Legacy unique: `(day_log_id, exercise_id, set_index)`.
+- Legacy unique: `(day_log_id, exercise_id, set_index)`. It does not cover rows without an
+  `exercise_id`; for an exercise added during the workout the service refuses a repeated
+  name and set index before the insert (spec 050).
 - Exactly one parent: `num_nonnulls(day_log_id, workout_session_id) = 1`.
 - Required/extra: extra implies no scheduled set; required implies a scheduled set.
 - Modality: `strength|cardio`; revision `> 0`.
