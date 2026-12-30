@@ -4,8 +4,11 @@
 
 **Input**: Feature specification from `/specs/050-meal-prep/spec.md`
 
-**Status**: Draft. The spec's drafting defaults Q1 to Q3 and Q5 still await the owner; this plan
-follows them as written and changes with them.
+**Status**: The spec was approved on 2026-12-30: the owner confirmed Q1 to Q3 and Q5 as written
+("defaults are fine"). The choices this plan recommended for part 3 were put to the owner in the
+same message and stand as written: the pantry grows before part 3 is built, the default model, the
+server-side model fallback only without an SDK upgrade, and a privacy line before anyone but the
+owner uses drafts.
 
 ## Summary
 
@@ -198,7 +201,6 @@ its body, the accept transaction calls the DAO's own unexported steps without mo
 | The two-factor sizing cannot bring an unusual dish within one tenth | That heading is written by the engine instead; the draft still answers (research D11). The matrix in `quickstart.md` measures how often |
 | Cost of drafts | Under 10 cents a draft by estimate, bounded by the daily limit; measured before part 3 is turned on for anyone but the owner (research D12, quickstart part 3 step 9) |
 | Claude API facts change | `research.md` D12 records them as of 2026-12-10; recheck at implementation. The adapter reads the stop reason first and treats anything unexpected as "fall back" |
-| The spec's defaults (Q1 to Q3, Q5) change | Each maps to one place: Q1 no dates on a batch (data model), Q2 one portion is the meal (items copied as they stand), Q3 the list syncs (tables, not device state), Q5 four values only (no new food facts) |
 
 ## Complexity Tracking
 

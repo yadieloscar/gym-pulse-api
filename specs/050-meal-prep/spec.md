@@ -10,7 +10,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input). Three parts, each useful alone, shipped in this order. Q4 was answered on 2026-12-30 ("Both, use Claude for the drafts"). The other drafting defaults under "Questions for the owner" await confirmation. The wording for `docs/PRODUCT.md` below is not yet applied.
+**Status**: Approved 2026-12-30. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input); answered Q4 on 2026-12-30 ("Both, use Claude for the drafts"); and confirmed the other defaults the same day ("defaults are fine"). Three parts, each useful alone, shipped in this order. Nothing is built yet. The wording for `docs/PRODUCT.md` below is not yet applied.
 
 **Input**: User description: "Lets research how to add a meal prep planning feature". After three scopes were set out, the owner answered "B" (batches of a saved meal, a shopping list, and "3 of 5 left"; no meals scheduled on days). Then: "But we also want to combine this with nutritional facts, like what does your body really need for what we are trying to accomplish. Which might overlap with some things", and: "Also ask yourself, how would asking this app be different from just asking normal Claude. We need to keep those two on par because if not whats the purpose".
 
@@ -51,7 +51,7 @@ Rules that stay: "Foods add up to the day" (a day's totals are still the sum of 
 
 ## Questions for the owner
 
-Each has a drafting default. The spec is written to the defaults. Q4 is answered; the rest await confirmation.
+The spec is written to these. Q4 was answered on 2026-12-30; the owner confirmed Q1 to Q3 and Q5 as written the same day ("defaults are fine").
 
 | ID | Question | Drafting default, or the answer |
 | --- | --- | --- |
