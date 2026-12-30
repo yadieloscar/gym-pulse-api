@@ -8,8 +8,8 @@
 
 **Created**: 2026-12-25
 
-**Status**: Slice 1 (the gate) built. Slices 2 to 6 are not started; four owner decisions are open
-(see the end).
+**Status**: Slices 1 (the gate) and 2 (commit status, pre-push hook) built. The owner chose the hook
+and the full gate on every push on 2026-12-30. Later slices are not started.
 
 **Input**: GitHub Actions is not running (the account's billing blocks every job), so nothing checks
 a change unless a person or an agent runs the checks by hand. Each run so far picked its checks from
@@ -36,16 +36,23 @@ green `ci` job.
   the gate fails.
 - Given `ci.yml` gains, loses, or renames a step, then the gate fails until the script is updated.
 
-### US2. A result tied to a commit (P1, record in slice 1, status in slice 2)
+### US2. A result tied to a commit (P1, built)
 
 - Given the gate finishes, then it writes a record: commit, each step with its result and time, what
   was not run, and the fixed list of things no local run can check.
 - Given uncommitted changes, then the record is marked as matching no commit.
-- Slice 2: the result is posted to the commit as a status named `local-gate`.
+- Given a commit that is on GitHub, then the result is posted to it as a status named
+  `local-gate`: success or failure, with the count of steps.
 
-### US3. No unchecked push (P1, slice 2)
+### US3. No unchecked push (P1, slice 2, built)
 
-A push of a commit with no passing record is refused by a pre-push hook.
+- Given the hooks are installed, when a branch is pushed whose head commit has no passing record,
+  then the push is refused and the message names the command to run.
+- Given the record for the head commit failed, or was made with uncommitted changes, then the push
+  is refused and the message says which.
+- Given the pushed commits change only Markdown files, then the push is allowed without a record.
+- Given an allowed push, then the `local-gate` status is posted to the commit shortly after.
+- Given a branch is deleted, or a tag is pushed, then the hook does nothing.
 
 ### Later slices
 
@@ -64,6 +71,14 @@ A push of a commit with no passing record is refused by a pre-push hook.
   installed `golangci-lint` must be the version in `ci.yml`.
 - **FR-005** The record is JSON at `<git common dir>/gate-records/<commit>.json`, shared by every
   worktree and never tracked. A run with uncommitted changes writes `<commit>-dirty.json`.
+- **FR-006** `scripts/hooks/pre-push` refuses a branch push without a passing, clean record for the
+  head commit, except when the pushed commits change only `*.md` files. `scripts/install-hooks.sh`
+  turns it on with `core.hooksPath`; a branch without `scripts/hooks` has no hook.
+- **FR-017** `scripts/gate-status.sh [commit]` posts the record as the commit status `local-gate`.
+  The gate calls it; the hook calls it again in the background after the push, because GitHub
+  rejects a status for a commit it does not have yet. A record with uncommitted changes is never
+  posted.
+- **FR-018** `git push --no-verify` skips the hook. Agents do not use it; the owner may.
 - **FR-012** Every record ends with the list of things that were not verified.
 - **FR-013** `AGENTS.md` names the gate as the required command before a push.
 
@@ -78,9 +93,9 @@ A push of a commit with no passing record is refused by a pre-push hook.
 Fixing GitHub billing, another CI service, automated deploys, physical-device checks, real
 VoiceOver, and production checks.
 
-## Open decisions for the owner
+## Owner decisions
 
-1. Refuse an unchecked push with a hook, or keep it a rule agents follow?
-2. The full gate on every push, or a fast gate on push and the full gate before a merge?
-3. The first simulator flows (app).
-4. A nightly run now, or after the earlier slices are stable?
+1. Decided 2026-12-30: a hook refuses an unchecked push.
+2. Decided 2026-12-30: the full gate on every push.
+3. Open: the first simulator flows (app).
+4. Open: a nightly run now, or after the earlier slices are stable?

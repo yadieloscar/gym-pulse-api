@@ -10,7 +10,7 @@
 
 ## Later slices (not started)
 
-- [ ] T006 Slice 2: `local-gate` commit status and pre-push hook
+- [x] T006 Slice 2: `local-gate` commit status and pre-push hook (FR-006, FR-017, FR-018)
 - [ ] T007 Slice 3: `container-scan` and `smoke` jobs in the gate
 - [ ] T008 Slice 5: weekday sweep and flake flag
 - [ ] T009 Slice 6: nightly run
