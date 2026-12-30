@@ -57,6 +57,12 @@ func handleServiceError(w http.ResponseWriter, err error) {
 		return
 	}
 
+	var batchLimit *model.PrepBatchLimitError
+	if errors.As(err, &batchLimit) {
+		writeError(w, http.StatusConflict, batchLimit.Error(), "PREP_BATCH_LIMIT_REACHED", map[string]int{"limit": batchLimit.Limit})
+		return
+	}
+
 	var importFile *model.ImportFileError
 	if errors.As(err, &importFile) {
 		writeError(w, http.StatusUnprocessableEntity, importFile.Message, importFile.Code, importFile.Details)

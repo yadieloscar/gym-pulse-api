@@ -166,6 +166,8 @@ type ExportNutrition struct {
 	FoodEntries []ExportFoodEntry       `json:"food_entries"`
 	OwnFoods    []ExportOwnFood         `json:"own_foods"`
 	SavedMeals  []ExportSavedMeal       `json:"saved_meals"`
+	// PrepBatches is the athlete's prep list, finished batches included.
+	PrepBatches []ExportPrepBatch `json:"prep_batches"`
 	// CalculatorProfile is the saved macro calculator plan, null when the
 	// athlete has not saved one.
 	CalculatorProfile *ExportCalculatorProfile `json:"calculator_profile"`
@@ -248,6 +250,22 @@ type ExportSavedMealItem struct {
 	Amount       float64 `json:"amount"`
 }
 
+// ExportPrepBatch is a batch of a saved meal the athlete planned to cook: its
+// portions, what is left, and the foods of one portion. Like a saved meal it
+// carries no values.
+type ExportPrepBatch struct {
+	Name         string                `json:"name"`
+	Section      *string               `json:"section"`
+	State        string                `json:"state"`
+	Portions     int                   `json:"portions"`
+	PortionsLeft int                   `json:"portions_left"`
+	CookedAt     *time.Time            `json:"cooked_at"`
+	FinishedAt   *time.Time            `json:"finished_at"`
+	Note         *string               `json:"note"`
+	CreatedAt    time.Time             `json:"created_at"`
+	Items        []ExportSavedMealItem `json:"items"`
+}
+
 // ExportKneeKitDay is one day's knee checklist items and pain log.
 type ExportKneeKitDay struct {
 	Date           string   `json:"date"`
@@ -295,6 +313,7 @@ func NewDataExport(exportedAt time.Time) *DataExport {
 			FoodEntries: []ExportFoodEntry{},
 			OwnFoods:    []ExportOwnFood{},
 			SavedMeals:  []ExportSavedMeal{},
+			PrepBatches: []ExportPrepBatch{},
 		},
 		KneeKitDays:   []ExportKneeKitDay{},
 		ExerciseNotes: []ExportExerciseNote{},

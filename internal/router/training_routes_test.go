@@ -14,7 +14,7 @@ import (
 )
 
 func TestTrainingRoutesRegistered(t *testing.T) {
-	r := New(&config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	r := New(&config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	routes, ok := r.(chi.Routes)
 	if !ok {
 		t.Fatal("router does not expose chi routes")
@@ -46,6 +46,8 @@ func TestTrainingRoutesRegistered(t *testing.T) {
 		"PUT /api/v1/nutrition/entries/{id}", "DELETE /api/v1/nutrition/entries/{id}", "PUT /api/v1/nutrition/entries/{id}/section",
 		"GET /api/v1/nutrition/meals", "POST /api/v1/nutrition/meals", "PUT /api/v1/nutrition/meals/{id}", "DELETE /api/v1/nutrition/meals/{id}",
 		"POST /api/v1/nutrition/days/{date}/meal-logs",
+		"GET /api/v1/nutrition/prep", "POST /api/v1/nutrition/prep/batches", "PUT /api/v1/nutrition/prep/batches/{id}", "DELETE /api/v1/nutrition/prep/batches/{id}",
+		"POST /api/v1/nutrition/days/{date}/prep-logs",
 		"GET /api/v1/nutrition/calculator/options", "POST /api/v1/nutrition/calculate", "PUT /api/v1/nutrition/profile", "GET /api/v1/nutrition/plan",
 		"GET /api/v1/training-blocks/", "POST /api/v1/training-blocks/", "GET /api/v1/training-blocks/{block_id}/",
 		"POST /api/v1/training-blocks/{block_id}/exposures", "POST /api/v1/training-blocks/{block_id}/exposures/{exposure_id}/next-morning",

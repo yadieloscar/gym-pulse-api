@@ -11,7 +11,7 @@
 
 ## Conventions
 
-Contract version: **1.30.0**
+Contract version: **1.31.0**
 
 - Every response, an error included, carries `X-GymPulse-Contract: <version>`,
   the version of this document the server implements (since contract 1.30.0,
@@ -3372,6 +3372,172 @@ a log, delete the returned entries with `DELETE /entries/{id}`.
 
 ---
 
+## Meal prep
+
+Meal prep (contract 1.31.0, additive) lets an athlete plan to cook a saved
+meal in a batch, see what to buy for the batches not cooked yet, and log one
+portion at a time while the service counts what is left. A batch is a copy of
+a saved meal's name, heading, and items taken when the batch is added, plus a
+number of portions; changing or deleting the meal afterwards never changes the
+batch. Like a saved meal it stores no energy or macro values: every value is
+computed on each read from the foods' current facts. GymPulse supplies no
+batches and plans no days. Logging a portion creates one ordinary `FoodEntry`
+per item; the entries carry no link to the batch, so the entry routes under
+"Food logging" apply to them unchanged and changing or removing a batch never
+changes a day already logged. A server older than 1.31.0 has none of these
+routes (`404` without the error envelope); a client calls them only when
+`X-GymPulse-Contract` is 1.31.0 or later. Mutations require `Idempotency-Key`
+equal to `operation_key` (the header alone on the body-less delete); a
+verbatim retry replays the original status and body.
+
+### `PrepBatch`
+
+```json
+{
+  "id": "<uuid>", "name": "Chicken and rice", "section": "lunch",
+  "state": "to_cook", "portions": 5, "portions_left": 5,
+  "cooked_at": null, "finished_at": null, "note": null,
+  "source_meal_id": "<uuid>",
+  "items": [
+    {
+      "food": { "...": "Food" },
+      "serving": { "label": "100 g", "grams": 100 }, "amount": 1.5,
+      "available": true,
+      "energy_kcal": 248, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4,
+      "batch_amount": 7.5, "batch_grams": 750
+    }
+  ],
+  "totals": { "energy_kcal": 248, "protein_g": 46.5, "carbs_g": 0, "fat_g": 5.4 },
+  "revision": 1, "created_at": "<RFC3339>", "updated_at": "<RFC3339>"
+}
+```
+
+`state` follows the data and is never sent: `to_cook` while `cooked_at` is
+`null`, `ready` once cooked with `portions_left` above 0, `finished` once
+cooked with `portions_left` 0 (`finished_at` is set exactly then). `portions`
+is 1–30; `portions_left` is 0 to `portions` and equals `portions` while the
+batch is still to cook. `items` (1–20, the meal's order) and `totals` describe
+**one portion** and follow the `SavedMeal` item rules, including
+`available: false` with no values and `totals: null` when a food's facts
+cannot be shown, and the serving matched by label to the food's current
+servings. `batch_amount` is `amount × portions` (two decimals) and
+`batch_grams` is `serving.grams × amount × portions` (one decimal): what the
+whole batch needs. `section` is the heading copied from the meal (or `null`),
+`note` is the athlete's own text (or `null`), and `source_meal_id` is the meal
+the batch was made from, `null` once that meal is deleted. `revision` advances
+on every change to the batch, a logged portion included.
+
+### `GET /api/v1/nutrition/prep`
+
+```json
+{
+  "to_cook": [PrepBatch], "ready": [PrepBatch], "finished": [PrepBatch],
+  "shopping": [
+    { "food": { "...": "Food" }, "grams": 750,
+      "serving": { "label": "100 g", "grams": 100 }, "servings": 7.5 }
+  ],
+  "drafts": { "enabled": false, "request": false, "limit": 0, "remaining_today": 0, "resets_at": null }
+}
+```
+
+`to_cook` and `ready` are oldest first; `finished` holds the 10 most recently
+finished, newest first (older ones are kept and exported, only not listed).
+Every list is `[]` when empty, never `null`. `shopping` is what the batches in
+`to_cook` need, one line per food, ordered by food name: `grams` is the sum of
+`batch_grams` (one decimal). `serving` and `servings` (the sum of
+`batch_amount`, two decimals) are present only when every item of that food
+uses one serving; otherwise the line has `grams` alone. Cooked batches add
+nothing to `shopping`. `drafts` says whether this server builds prep drafts;
+in 1.31.0 it is always the value above.
+
+### `POST /api/v1/nutrition/prep/batches` → `201 PrepBatch`
+
+```json
+{ "meal": { "id": "<uuid>" }, "portions": 5, "note": "Freeze two", "operation_key": "prep-batch:<uuid>" }
+```
+
+Adds a batch of the athlete's saved meal `meal.id`, to cook, with every
+portion left. `portions` is a whole number 1–30. Optional `note` is trimmed,
+at most 600 characters; blank or `null` stores none. An unknown or foreign
+meal is the shared `404`. An athlete may hold 20 batches that are not
+finished; one more is `409 PREP_BATCH_LIMIT_REACHED` with `details.limit: 20`.
+
+### `PUT /api/v1/nutrition/prep/batches/{id}` → `200 PrepBatch`
+
+```json
+{ "cooked": true, "expected_revision": 1, "operation_key": "prep-batch:<uuid>" }
+```
+
+Changes only the fields sent; at least one of `cooked`, `portions`,
+`portions_left`, `note` is required (`422` on `cooked` otherwise), with
+`expected_revision` (the batch's current revision, ≥ 1). They apply in this
+order:
+
+- `cooked: true` marks a batch that is to cook as cooked, with every portion
+  left. `cooked: false` puts a cooked or finished batch back to cook: the
+  cooked and finished times clear and every portion is left again. Sending the
+  value the batch already has changes nothing by itself.
+- `portions` (1–30) is accepted only while the batch is still to cook (after
+  `cooked` is applied) and sets `portions_left` to the same number; on a
+  cooked batch it is `422` on `portions`.
+- `portions_left` (0 to `portions`) is accepted only once the batch is cooked;
+  `0` finishes it and a value above 0 on a finished batch brings it back to
+  `ready`. On a batch to cook, or out of range, it is `422` on
+  `portions_left`.
+- `note` replaces the note; `null` or blank clears it. An absent `note` keeps
+  the note.
+
+A change that brings a finished batch back counts against the limit of 20
+(`409 PREP_BATCH_LIMIT_REACHED`). Stale → `409 REVISION_CONFLICT` with the
+stored batch under `resource`. Unknown, foreign, and malformed ids are the
+shared `404`. A batch's name, heading, and items cannot be changed: remove it
+and add another.
+
+### `DELETE /api/v1/nutrition/prep/batches/{id}?expected_revision=<n>` → `204`
+
+Removes the batch in any state (`Idempotency-Key` header is the operation
+key). Entries its portions logged stay on their days. Stale →
+`409 REVISION_CONFLICT`; unknown, foreign, and malformed ids are the shared
+`404`.
+
+### `POST /api/v1/nutrition/days/{date}/prep-logs` → `201`
+
+```json
+{ "batch": { "id": "<uuid>" }, "operation_key": "prep-log:<uuid>" }
+```
+
+Logs **one portion** of the batch to `date` (a local calendar date, never
+after local today) as one food entry per item, in item order, each with the
+food's facts at that moment, and lowers `portions_left` by one. The entries,
+the day's totals, and the batch change in one transaction, or nothing changes.
+A batch still to cook is marked cooked by its first log. The portion that
+takes `portions_left` to 0 finishes the batch. A log against a batch with
+none left is still accepted: the entries are logged and `portions_left` stays
+0, never below. Optional `section` puts every entry of this log under that
+heading; absent or `null` uses the batch's own heading, or none when it has
+none. `logged_at` is optional (default now). The request carries no items: a
+portion is logged as the batch holds it, and the returned entries can be
+changed with the entry routes.
+
+Response: `{ "entries": [FoodEntry], "day": NutritionDay, "converted": [FoodEntry], "batch": PrepBatch }`.
+`converted` follows `POST /days/{date}/entries`: typed totals already on the
+date (`manual` or `apple_health`, no entries) become one `quick_add` entry
+first; `[]` otherwise. `batch` is the batch after the log. An item whose food
+cannot be logged is `422` on `items` with `details.index` and nothing is
+logged or counted. An unknown or foreign batch is the shared `404`. To undo a
+log, delete the returned entries with `DELETE /entries/{id}` and set
+`portions_left` back with `PUT /prep/batches/{id}`; the service does not link
+the two.
+
+### Codes
+
+`VALIDATION_ERROR` (`details.field` ∈ `meal`, `portions`, `portions_left`,
+`cooked`, `note`, `batch`, `section`, `items` (with `details.index`), `date`,
+`expected_revision`, `operation_key`, `Idempotency-Key`), `NOT_FOUND`,
+`IDEMPOTENCY_CONFLICT`, `REVISION_CONFLICT`, `PREP_BATCH_LIMIT_REACHED`.
+
+---
+
 ## Macro calculator
 
 Contract 1.11.0 (additive); template items became loggable in 1.12.0 (additive, see
@@ -3768,6 +3934,11 @@ A read failure answers the standard JSON error with no attachment header.
   `{ "name": "Usual breakfast", "section": "breakfast", "items": [{ "food_name": "Oats", "serving_label": "1 cup (81 g)", "serving_g": 81, "amount": 1 }] }`.
   It carries no values; `[]` when none. Exports made by an older API omit the
   key.
+- `nutrition.prep_batches` (added in contract 1.31.0, additive, `schema_version`
+  still 1) holds every prep batch, finished ones included, oldest first:
+  `{ "name": "Chicken and rice", "section": "lunch", "state": "ready", "portions": 5, "portions_left": 3, "cooked_at": "RFC3339", "finished_at": null, "note": null, "created_at": "RFC3339", "items": [{ "food_name": "Rice", "serving_label": "100 g", "serving_g": 100, "amount": 1.5 }] }`.
+  `items` is one portion. It carries no values; `[]` when none. Exports made
+  by an older API omit the key.
 - `templates[].warmup_routine_id`, `templates[].cooldown_routine_id`, and
   `templates[].exercises[].duration_seconds` (added in contract 1.13.0,
   additive, `schema_version` still 1). Exports made by an older API omit the

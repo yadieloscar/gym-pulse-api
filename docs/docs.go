@@ -1719,6 +1719,80 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/nutrition/days/{date}/prep-logs": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Takes one off the batch's portions left, never below zero, and marks a batch still to cook as cooked. Typed totals already on the day are converted into one quick_add entry (converted).",
+                "tags": [
+                    "nutrition"
+                ],
+                "summary": "Log one portion of a batch to a day as one food entry per item, all or nothing",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Local calendar date YYYY-MM-DD",
+                        "name": "date",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Equal to operation_key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "batch, optional section",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.LogPrepRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.PrepLogged"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/nutrition/entries/{id}": {
             "put": {
                 "security": [
@@ -2501,6 +2575,235 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/nutrition/prep": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Item values and totals describe one portion at each food's current facts; a batch stores none. The shopping list sums the batches still to cook.",
+                "tags": [
+                    "nutrition"
+                ],
+                "summary": "The athlete's prep list: batches to cook, ready, and finished, and what to buy",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.PrepList"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/nutrition/prep/batches": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The batch copies the meal's name, heading, and items, so later changes to the meal do not change it.",
+                "tags": [
+                    "nutrition"
+                ],
+                "summary": "Add a batch of 1 to 30 portions from a saved meal; it starts as to cook",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Equal to operation_key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "meal, portions, optional note",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.AddPrepBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.PrepBatch"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/nutrition/prep/batches/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "At least one of cooked, portions, portions_left, note; they apply in that order. Days already logged do not change.",
+                "tags": [
+                    "nutrition"
+                ],
+                "summary": "Mark a batch cooked or not, change its portions, portions left, or note",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Batch id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Equal to operation_key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change with expected_revision",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.ChangePrepBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.PrepBatch"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "nutrition"
+                ],
+                "summary": "Remove a batch; entries it logged stay on their days",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Batch id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Current revision",
+                        "name": "expected_revision",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Operation key",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -5632,6 +5935,23 @@ const docTemplate = `{
                 "resource": {}
             }
         },
+        "model.AddPrepBatchRequest": {
+            "type": "object",
+            "properties": {
+                "meal": {
+                    "$ref": "#/definitions/model.MealRef"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "operation_key": {
+                    "type": "string"
+                },
+                "portions": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.AdoptLegacyProgramRequest": {
             "type": "object",
             "required": [
@@ -6008,6 +6328,29 @@ const docTemplate = `{
                 "sub_pattern": {
                     "description": "SubPattern refines isolation and push entries (migration 034); nil otherwise.",
                     "type": "string"
+                }
+            }
+        },
+        "model.ChangePrepBatchRequest": {
+            "type": "object",
+            "properties": {
+                "cooked": {
+                    "type": "boolean"
+                },
+                "expected_revision": {
+                    "type": "integer"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "operation_key": {
+                    "type": "string"
+                },
+                "portions": {
+                    "type": "integer"
+                },
+                "portions_left": {
+                    "type": "integer"
                 }
             }
         },
@@ -7070,6 +7413,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/model.ExportOwnFood"
                     }
                 },
+                "prep_batches": {
+                    "description": "PrepBatches is the athlete's prep list, finished batches included.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ExportPrepBatch"
+                    }
+                },
                 "saved_meals": {
                     "type": "array",
                     "items": {
@@ -7155,6 +7505,44 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "serving_label": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ExportPrepBatch": {
+            "type": "object",
+            "properties": {
+                "cooked_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ExportSavedMealItem"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "portions": {
+                    "type": "integer"
+                },
+                "portions_left": {
+                    "type": "integer"
+                },
+                "section": {
+                    "type": "string"
+                },
+                "state": {
                     "type": "string"
                 }
             }
@@ -8162,6 +8550,28 @@ const docTemplate = `{
                 }
             }
         },
+        "model.LogPrepRequest": {
+            "type": "object",
+            "properties": {
+                "batch": {
+                    "$ref": "#/definitions/model.PrepBatchRef"
+                },
+                "logged_at": {
+                    "type": "string"
+                },
+                "operation_key": {
+                    "type": "string"
+                },
+                "section": {
+                    "description": "Section is the heading for every entry of this log; nil uses the\nbatch's own.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/model.MealSection"
+                        }
+                    ]
+                }
+            }
+        },
         "model.MaterializeScheduleRequest": {
             "type": "object",
             "required": [
@@ -8838,6 +9248,190 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/model.WeeklyPlanDay"
+                    }
+                }
+            }
+        },
+        "model.PrepBatch": {
+            "type": "object",
+            "properties": {
+                "cooked_at": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PrepBatchItem"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "portions": {
+                    "type": "integer"
+                },
+                "portions_left": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "section": {
+                    "$ref": "#/definitions/model.MealSection"
+                },
+                "source_meal_id": {
+                    "type": "string"
+                },
+                "state": {
+                    "$ref": "#/definitions/model.PrepBatchState"
+                },
+                "totals": {
+                    "$ref": "#/definitions/model.MealTotals"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PrepBatchItem": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "number"
+                },
+                "available": {
+                    "type": "boolean"
+                },
+                "batch_amount": {
+                    "type": "number"
+                },
+                "batch_grams": {
+                    "type": "number"
+                },
+                "carbs_g": {
+                    "type": "number"
+                },
+                "energy_kcal": {
+                    "type": "integer"
+                },
+                "fat_g": {
+                    "type": "number"
+                },
+                "food": {
+                    "$ref": "#/definitions/model.Food"
+                },
+                "protein_g": {
+                    "type": "number"
+                },
+                "serving": {
+                    "$ref": "#/definitions/model.Serving"
+                }
+            }
+        },
+        "model.PrepBatchRef": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PrepBatchState": {
+            "type": "string",
+            "enum": [
+                "to_cook",
+                "ready",
+                "finished"
+            ],
+            "x-enum-varnames": [
+                "PrepBatchToCook",
+                "PrepBatchReady",
+                "PrepBatchFinished"
+            ]
+        },
+        "model.PrepDraftsOffer": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "limit": {
+                    "type": "integer"
+                },
+                "remaining_today": {
+                    "type": "integer"
+                },
+                "request": {
+                    "type": "boolean"
+                },
+                "resets_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PrepList": {
+            "type": "object",
+            "properties": {
+                "drafts": {
+                    "$ref": "#/definitions/model.PrepDraftsOffer"
+                },
+                "finished": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PrepBatch"
+                    }
+                },
+                "ready": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PrepBatch"
+                    }
+                },
+                "shopping": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ShoppingLine"
+                    }
+                },
+                "to_cook": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PrepBatch"
+                    }
+                }
+            }
+        },
+        "model.PrepLogged": {
+            "type": "object",
+            "properties": {
+                "batch": {
+                    "$ref": "#/definitions/model.PrepBatch"
+                },
+                "converted": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.FoodEntry"
+                    }
+                },
+                "day": {
+                    "$ref": "#/definitions/model.NutritionDay"
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.FoodEntry"
                     }
                 }
             }
@@ -9946,6 +10540,23 @@ const docTemplate = `{
                 },
                 "operation_key": {
                     "type": "string"
+                }
+            }
+        },
+        "model.ShoppingLine": {
+            "type": "object",
+            "properties": {
+                "food": {
+                    "$ref": "#/definitions/model.Food"
+                },
+                "grams": {
+                    "type": "number"
+                },
+                "serving": {
+                    "$ref": "#/definitions/model.Serving"
+                },
+                "servings": {
+                    "type": "number"
                 }
             }
         },

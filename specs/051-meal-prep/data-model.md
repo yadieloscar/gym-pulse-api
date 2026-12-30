@@ -64,10 +64,10 @@ for the referencing side (it did not for `saved_meal_items`).
 
 ### Security
 
-Both tables: `ENABLE ROW LEVEL SECURITY` (not forced), `REVOKE ALL` from `anon`, `authenticated`,
-and `service_role`, and for `gym_pulse_api` the DML grant and the permissive `gym_pulse_api_access`
-policy, written as migration 040 writes them. `supabase_security_migration_test.go` expects both
-tables.
+Both tables go through `gym_pulse_private.secure_table` (migration 044), as every table since then
+does: `ENABLE ROW LEVEL SECURITY` (not forced), `REVOKE ALL` from `anon`, `authenticated`, and
+`service_role`, and for `gym_pulse_api` the DML grant and the permissive `gym_pulse_api_access`
+policy. `supabase_security_migration_test.go` expects both tables.
 
 ## Part 3 table
 
@@ -143,9 +143,10 @@ meal and its items with the saved-meal create helper, insert the batch and copy 
 
 `GET /nutrition/prep`, in one read-only repeatable-read transaction: open batches ordered
 `created_at, id`; the 10 newest finished; their items by `position`; the foods (catalog, own) in
-two queries. The service computes item values and totals with `model.NewSavedMealItem` and
-`model.SumMealItems`, splits open batches into `to_cook` and `ready`, builds `shopping`
-(research D5), and adds `drafts` from configuration and, in part 3, today's count from
+two queries. The DAO attaches item values and totals with `model.NewSavedMealItem` and
+`model.SumMealItems`, as the saved-meal DAO does, because a write's full answer is what the
+idempotency ledger stores. The service splits open batches into `to_cook` and `ready`, builds
+`shopping` (research D5), and adds `drafts` from configuration and, in part 3, today's count from
 `prep_draft_generations`.
 
 ## Deletion and export

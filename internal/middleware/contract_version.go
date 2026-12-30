@@ -5,7 +5,7 @@ import "net/http"
 const (
 	// ContractVersion is the version of docs/CONTRACTS.md this server
 	// implements. Raise it in the change that raises the contract.
-	ContractVersion = "1.30.0"
+	ContractVersion = "1.31.0"
 
 	// ContractVersionHeader carries ContractVersion on every response.
 	ContractVersionHeader = "X-GymPulse-Contract"

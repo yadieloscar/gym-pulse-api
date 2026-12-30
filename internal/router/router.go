@@ -50,6 +50,7 @@ func New(
 	exerciseNoteHandler *handler.ExerciseNoteHandler,
 	programRecapHandler *handler.ProgramRecapHandler,
 	weeklyChangeHandler *handler.WeeklyChangeHandler,
+	prepHandler *handler.PrepHandler,
 ) http.Handler {
 	r := chi.NewRouter()
 
@@ -205,6 +206,11 @@ func New(
 					r.Put("/meals/{id}", savedMealHandler.Update)
 					r.Delete("/meals/{id}", savedMealHandler.Delete)
 					r.Post("/days/{date}/meal-logs", savedMealHandler.Log)
+					r.Get("/prep", prepHandler.List)
+					r.Post("/prep/batches", prepHandler.Add)
+					r.Put("/prep/batches/{id}", prepHandler.Change)
+					r.Delete("/prep/batches/{id}", prepHandler.Remove)
+					r.Post("/days/{date}/prep-logs", prepHandler.Log)
 					r.Get("/calculator/options", nutritionPlanHandler.Options)
 					r.Post("/calculate", nutritionPlanHandler.Calculate)
 					r.Put("/profile", nutritionPlanHandler.SaveProfile)
