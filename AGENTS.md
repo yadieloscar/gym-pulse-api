@@ -45,6 +45,12 @@ passes:
 ./scripts/gate.sh
 ```
 
+Turn the Git hooks on once per clone with `./scripts/install-hooks.sh`. The pre-push hook then
+refuses a branch push whose head commit has no passing gate record, unless the pushed commits change
+only Markdown files. Never use `git push --no-verify`. The gate posts its result to the commit as
+the `local-gate` status, which is the check to read on a pull request while GitHub Actions cannot
+run.
+
 It runs every step of the `ci` job in `.github/workflows/ci.yml` (secret scan, Swagger drift,
 database design, contract drift, lint, build, govulncheck, tests, and the 90% coverage gate), fails
 on a missing tool instead of skipping, and writes a record for the commit. It fails when `ci.yml`

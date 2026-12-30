@@ -17,6 +17,8 @@
 #
 # The record is written to <git common dir>/gate-records/<commit>.json, which
 # every worktree of this repository shares and Git never tracks.
+# For a commit with no uncommitted changes the result is also posted to
+# GitHub as the commit status `local-gate` (scripts/gate-status.sh).
 
 set -uo pipefail
 
@@ -270,6 +272,11 @@ if [ "$dirty" = true ]; then
 fi
 printf 'Not run here: container-scan job, smoke job.\n'
 printf 'Record: %s\n' "$record"
+if [ "$dirty" = false ]; then
+  # Shown on the pull request as the `local-gate` check. A commit that is not
+  # on GitHub yet gets its status from the pre-push hook, after the push.
+  ./scripts/gate-status.sh "$commit" || true
+fi
 if [ "$failed" -eq 0 ]; then
   printf 'Gate PASSED for %s\n' "${commit:0:12}"
 else

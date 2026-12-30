@@ -15,3 +15,15 @@ No Go code, migration, or contract change.
 - Coverage profiles go to the temp directory, not the checkout.
 - Record: JSON written with `printf` under `<git common dir>/gate-records/`.
 - The `container-scan` and `smoke` jobs are recorded as not run until slice 3.
+
+## Slice 2
+
+- `scripts/gate-status.sh`: reads the record, takes `owner/name` from the origin URL, and posts with
+  `gh api repos/<slug>/statuses/<commit>`. Exit 3 means GitHub does not have the commit yet.
+- `scripts/hooks/pre-push`: reads the pushed refs from stdin. For each branch it finds the commits
+  the push adds (since the remote's commit, or since the default branch for a new branch), lets a
+  Markdown-only push through, and otherwise wants `"result": "passed"` and `"matches_commit": true`
+  in the head commit's record. After an allowed push a detached loop tries the status six times, ten
+  seconds apart.
+- `scripts/install-hooks.sh`: `git config core.hooksPath scripts/hooks`. The setting is shared by all
+  worktrees of the clone; the path is relative, so each worktree runs its own branch's hook.
