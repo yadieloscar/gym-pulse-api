@@ -10,7 +10,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input). Three parts, each useful alone, shipped in this order. The drafting defaults under "Questions for the owner" await confirmation; Q4 decides how part 3 is built. The wording for `docs/PRODUCT.md` below is not yet applied.
+**Status**: Draft. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input). Three parts, each useful alone, shipped in this order. Q4 was answered on 2026-12-30 ("Both, use Claude for the drafts"). The other drafting defaults under "Questions for the owner" await confirmation. The wording for `docs/PRODUCT.md` below is not yet applied.
 
 **Input**: User description: "Lets research how to add a meal prep planning feature". After three scopes were set out, the owner answered "B" (batches of a saved meal, a shopping list, and "3 of 5 left"; no meals scheduled on days). Then: "But we also want to combine this with nutritional facts, like what does your body really need for what we are trying to accomplish. Which might overlap with some things", and: "Also ask yourself, how would asking this app be different from just asking normal Claude. We need to keep those two on par because if not whats the purpose".
 
@@ -30,7 +30,7 @@ The owner's test: the app must be worth opening instead of typing the same quest
 | --- | --- | --- | --- |
 | Works out what the body needs for the goal | Yes, from numbers typed each time | Yes: the calculator (spec 032), from saved answers | Same |
 | Proposes what to cook | Yes, with variety and cooking steps | **No.** The athlete builds every meal by hand | Yes, as a draft to change and accept |
-| Takes a request in words ("no fish, 30 minutes, cheap") | Yes, and a conversation after it | No | One short request and "another draft"; no conversation (needs the model-backed generator, Q4) |
+| Takes a request in words ("no fish, 30 minutes, cheap") | Yes, and a conversation after it | No | One short request and "another draft"; no conversation |
 | Food numbers | From memory: unchecked, and sums can be wrong | From USDA and product records, added up by the service | Same; a model never supplies a number |
 | Shopping list | Yes, as text | Yes, added up from the batches, with ticks | Same |
 | Knows the target, the foods, and the meals already saved | Only what is typed in | Yes | Yes |
@@ -51,14 +51,14 @@ Rules that stay: "Foods add up to the day" (a day's totals are still the sum of 
 
 ## Questions for the owner
 
-Each has a drafting default. The spec is written to the defaults.
+Each has a drafting default. The spec is written to the defaults. Q4 is answered; the rest await confirmation.
 
-| ID | Question | Drafting default |
+| ID | Question | Drafting default, or the answer |
 | --- | --- | --- |
 | Q1 | Is a batch tied to a calendar week or a day? | No. The athlete has one prep list. A batch is on it from the moment it is added until its portions are gone or it is removed, so Sunday cooking for next week and portions that last into the week after need no rule. |
 | Q2 | What is one portion? | The saved meal as it stands. A batch is "5 portions of Chicken and rice". Saved meals do not change shape, so apps built before this feature keep logging them correctly. |
 | Q3 | Does the prep list sync between devices? | Yes: batches, cooked or not, and portions left are kept by the service. The ticks on the shopping list stay on the phone that made them. |
-| Q4 | Who writes the draft in part 3: GymPulse's own rules, Claude, or both? | Both, as program generation does (specs 015 and 016). The service's own engine always answers, from the foods the athlete picked. Where a model is configured it adds what rules cannot: variety, a request in words, and cooking steps. Either way the service picks every food from its catalog and works out every number. **Only the model-backed path is on par with a chat assistant for variety and requests in words**; the engine alone gives a correct but plain prep. The model costs money per draft and receives the target and food choices (never identity, body numbers, or history). |
+| Q4 | Who writes the draft in part 3: GymPulse's own rules, Claude, or both? | **Answered 2026-12-30: "Both, use Claude for the drafts."** Claude writes the draft: variety, a request in words, and cooking steps. The service picks every food from its catalog, works out every number, and brings each meal to its share of the target before anything is returned. The service's own engine writes the draft whenever Claude cannot (not configured, failing, too slow, or the athlete is past the day's limit), so asking always gets an answer. The provider receives the target and food choices, never identity, body numbers, or history, and each Claude-written draft costs money. |
 | Q5 | Does "what the body needs" go beyond calories, protein, carbohydrate, and fat (fibre, vitamins, minerals, water)? | Not in this feature. The service stores only those four values for a food, so anything more is new food data and its own specification. Needs here are the athlete's daily target, which the calculator works out from their goal, body, and training days. |
 
 ## Clarifications
@@ -85,14 +85,15 @@ Part 2:
 
 Part 3:
 
-- Q: What does the athlete ask with? → A: How many days to prep for (1 to 7), which of the four headings to prep (at least one), the foods they prefer and the exclusions the calculator already knows, and, where a model is configured, one optional short request. There is no chat.
+- Q: What does the athlete ask with? → A: How many days to prep for (1 to 7), which of the four headings to prep (at least one), the foods they prefer and the exclusions the calculator already knows, and one optional short request in words. There is no chat.
 - Q: What target is a draft built to? → A: The athlete's current daily target. Each prepped heading gets the share of the day the calculator's meal template gives that meal. A target without calories cannot be split, so the request is refused with a stable answer that names it and the app points to the calculator.
 - Q: What is in a draft? → A: One meal per chosen heading (a name, foods with a serving and an amount for one portion, an optional short note on how to cook it), the number of portions (the days asked for), what one portion gives, what a day of the draft gives beside the daily target, the shopping list, and one or two plain sentences on why it looks this way.
 - Q: Is a draft saved? → A: No. Asking is read-only and stores nothing about the athlete. Leaving the review discards it.
 - Q: What does accepting do? → A: One request saves each meal of the draft, as the athlete left it after any changes, as a saved meal and adds a batch of it, to cook. All of it or none.
 - Q: Can a model's numbers reach the athlete? → A: No. Whatever writes the draft, every food is resolved to a catalog food and every value is computed by the service from that food's facts. A draft whose meals do not land near their share of the target is corrected by the service or not returned.
 - Q: What goes to a model provider? → A: The daily target, the days and headings asked for, the food preferences and exclusions, and the optional request. Never identity, email, weight, height, age, sex, history, logged food, or health data.
-- Q: When no draft can be made (provider down, limit reached, not configured)? → A: The service's own engine answers when it can; otherwise a stable "unavailable" answer. Parts 1 and 2 are untouched.
+- Q: Who writes a draft? → A (owner, 2026-12-30): Claude, by default. The service's own engine is the second writer, used whenever Claude cannot answer, and the checker of every draft: it resolves foods, computes values, and sizes each meal to its share.
+- Q: When Claude cannot write one (provider down or slow, not configured, the athlete is past the day's limit)? → A: The service's own engine writes the draft from the athlete's food choices, without the request in words, and the answer says so. A stable "unavailable" answer is left only for a request the engine cannot fill either. Parts 1 and 2 are untouched.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -225,20 +226,20 @@ The athlete swaps broccoli for green beans in the dinner, changes lunch from 5 p
 
 ---
 
-### User Story 8 - Ask in my own words (Priority: P2, part 3, where a model is configured)
+### User Story 8 - Ask in my own words (Priority: P1, part 3)
 
 The athlete adds "no fish, nothing that takes more than 30 minutes" and receives a draft with more varied meals and a short note on how to cook each.
 
-**Why this priority**: Variety, a request in words, and cooking steps are what a chat assistant gives and rules cannot. The feature is useful without it; with it the app is on par.
+**Why this priority**: Variety, a request in words, and cooking steps are what a chat assistant gives and rules cannot. The owner chose Claude as the draft writer so the app is on par (Q4).
 
-**Independent Test**: With the model-backed generator on, ask with a short request and receive a draft that honours it, carries a cooking note per meal, and still passes every check of User Story 6; turn the provider off and receive the engine's draft or the stable unavailable answer.
+**Independent Test**: Ask with a short request and receive a Claude-written draft that honours it, carries a cooking note per meal, and still passes every check of User Story 6; turn the provider off and receive the engine's draft, which says the request was not used.
 
 **Acceptance Scenarios**:
 
 1. **Given** the service says it takes a request in words, **When** the athlete sends one of up to 200 characters, **Then** the draft reflects it and each meal may carry a short note on how to cook it.
 2. **Given** a model-written draft, **Then** every food in it is one the service resolved to its catalog and every value is the service's, and a meal the service cannot resolve or bring near its share of the target is not returned.
-3. **Given** the provider fails, times out, or is not configured, **When** a draft is asked for, **Then** the service's own engine answers without the request in words and says the request was not used, or the stable unavailable answer is returned.
-4. **Given** the athlete has asked for more model-written drafts in a day than the documented limit, **When** they ask again, **Then** a stable limit answer says when they can ask again.
+3. **Given** the provider fails, times out, or is not configured, **When** a draft is asked for, **Then** the service's own engine writes the draft without the request in words and the answer says the request was not used.
+4. **Given** the athlete has asked for more Claude-written drafts in a day than the documented limit, **When** they ask again, **Then** the engine writes the draft and the answer says when Claude-written drafts are available again.
 5. **Given** any request to a provider, **Then** it carries only the target, the days and headings, the food choices, and the request in words.
 
 ### Edge Cases
@@ -309,7 +310,7 @@ Part 3, the draft:
 - **FR-025**: The service's own engine MUST be able to answer every well-formed request whose allowed foods can reach the target, with no provider configured, and MUST say so in a stable answer when they cannot.
 - **FR-026**: The service MUST refuse a draft for an athlete with no daily target, or one without calories, with a stable answer naming what is missing.
 - **FR-027**: The service MUST tell the app, in one read, whether drafts are offered and whether a request in words is taken, so the app shows only what will work.
-- **FR-028**: Where a model-backed generator is configured, the service MAY take one request in words of at most 200 characters, MUST send the provider only the target, days, headings, food choices, and that request, MUST limit how many model-written drafts an athlete may ask for in a day with a stable limit answer, and MUST fall back to its own engine or the stable unavailable answer when the provider fails. A request in words MUST NOT be stored or logged.
+- **FR-028**: Claude MUST be the default writer of a draft wherever the provider is configured. The service MUST take one optional request in words of at most 200 characters, MUST send the provider only the target, days, headings, food choices, and that request, MUST limit how many Claude-written drafts an athlete may ask for in a day, and MUST have its own engine write the draft when the provider is not configured, fails, is too slow, or the limit is reached, saying in the answer that the request in words was not used and, for the limit, when Claude-written drafts are available again. A request in words MUST NOT be stored or logged.
 - **FR-029**: The service MUST accept a draft in one request that carries the draft's meals as the athlete left them: each MUST be validated like a saved meal (spec 028) and a batch (FR-001), stored as a saved meal and a batch to cook, with a name the athlete does not already use, in one transaction or not at all. Limits of spec 028 and FR-002 apply to the whole request.
 
 All parts:
@@ -355,7 +356,7 @@ Section "Nutrition", replacing the parts of "Not a diet product" that say no mea
 
 1. Part 1 of this API change ships and deploys first. It is additive (the next minor contract version after 1.29.0), so older apps are unaffected. The app's part 1 follows and hides meal prep when the server does not offer it.
 2. Part 2 is app only and can ship with or after the app's part 1.
-3. Part 3 ships after Q4 is answered: the service's engine first, then the model-backed generator behind the same request where the owner turns it on. The app shows the draft entry only when the service says drafts are offered.
+3. Part 3 is built engine first (it is also the checker and the fallback), then the Claude-written draft behind the same request, and ships with both. The provider key is configuration: without it the engine answers and nothing is "disabled". The app shows the draft entry only when the service says drafts are offered.
 4. No backfill: no existing data changes, and nobody has batches until they add one.
 
 ## Assumptions
@@ -366,5 +367,6 @@ Section "Nutrition", replacing the parts of "Not a diet product" that say no mea
 - The migration takes the next free number at implementation time (064 or later; 063 is the newest as of 2026-12-29).
 - 20 open batches and 30 portions are generous for one athlete's kitchen and keep the read and the shopping list bounded (at most 400 items before foods are merged).
 - The calculator's food list (18 USDA foods, spec 032) is what the service's own engine builds from; widening that list is plan-stage work and decides how plain the engine's drafts are.
-- The model-backed generator reuses the provider boundary, configuration, and daily limit pattern of program generation (spec 015) rather than adding a second one.
+- The Claude-written draft reuses the provider boundary, configuration, and daily limit pattern of program generation (spec 015) rather than adding a second one. Unlike program generation, where the engine is the default writer (spec 016), here Claude is the default and the engine is the fallback, by the owner's answer to Q4.
+- The app's privacy text names the AI provider for program generation today; whether it must also name meal prep drafts is checked at the plan stage.
 - One tenth is a starting tolerance for a draft meal against its share, not science; it is changed only here and in the engine.
