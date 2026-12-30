@@ -10,7 +10,7 @@ changes nothing here.
 
 `./scripts/gate.sh` on a fresh checkout of the branch. Record the result. Never build on red.
 
-## Part 1: the prep list (contract 1.30.0)
+## Part 1: the prep list (contract 1.31.0)
 
 1. Fetch `origin/main` and confirm the migration number (064 unless taken). Migration up and down:
    `prep_batches`, `prep_batch_items`, indexes, checks, RLS, Data API revoke, runtime-role policy
@@ -23,7 +23,7 @@ changes nothing here.
    `drafts` (disabled in part 1).
 5. Handler, routes, `response.go` mapping, wiring in `main.go`, router test.
 6. `account_dao.go` deletion order; `export_dao.go` and `model/export.go`.
-7. `docs/CONTRACTS.md` ("Meal prep (contract 1.30.0)" after "Saved meals", codes, export line,
+7. `docs/CONTRACTS.md` ("Meal prep (contract 1.31.0)" after "Saved meals", codes, export line,
    version history); smoke step; Swagger regeneration.
 8. `./scripts/gate.sh`, `./scripts/smoke-toggle.sh`, the integration suite, and
    `./scripts/validate-supabase-security.sh` on a migrated database.
@@ -49,7 +49,7 @@ changes nothing here.
 | FR-019, SC-008 | The existing nutrition, food, saved-meal, and calculator tests and smoke steps pass unchanged |
 | FR-020 | `docs/CONTRACTS.md` in the same change; the contract check in the gate |
 
-## Part 3: drafts (contract 1.31.0)
+## Part 3: drafts (contract 1.32.0)
 
 1. Migration: `prep_draft_generations` with the security block.
 2. `internal/nutritionplan`: an exported entry point that builds meals for chosen headings from a

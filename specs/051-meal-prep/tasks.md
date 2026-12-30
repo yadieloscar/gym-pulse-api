@@ -3,12 +3,12 @@
 **Input**: [spec.md](spec.md), [plan.md](plan.md), [data-model.md](data-model.md), [research.md](research.md), [quickstart.md](quickstart.md), [contract](contracts/meal-prep.openapi.yaml) | **Feature ID**: `gympulse-meal-prep`
 
 Tests are required by the constitution and by SC-002 to SC-012. Part 1 (phases 1 to 8) is one
-delivery and is contract 1.30.0. Part 3 (phases 9 to 13) is a second delivery and is contract
-1.31.0. Part 2 has no task here.
+delivery and is contract 1.31.0. Part 3 (phases 9 to 13) is a second delivery and is contract
+1.32.0. Part 2 has no task here.
 
 ## Phase 1: Setup
 
-- [ ] T001 Fetch `origin/main`, confirm the next free migration number (064 expected) and the contract version (1.30.0 expected), and record the baseline: `./scripts/gate.sh` on the branch before any code. Stop if it is red.
+- [ ] T001 Fetch `origin/main`, confirm the next free migration number (064) and the contract version (1.31.0; 1.30.0 was taken on main and merged in), and record the baseline: `./scripts/gate.sh` on the branch before any code. Stop if it is red.
 
 ## Phase 2: Foundational
 
@@ -56,7 +56,7 @@ delivery and is contract 1.30.0. Part 3 (phases 9 to 13) is a second delivery an
 - [ ] T020 Delete `prep_batches` before `user_foods` in `internal/dao/account_dao.go` with its static test
 - [ ] T021 Add `nutrition.prep_batches` to `internal/model/export.go` and `internal/dao/export_dao.go` with test updates
 - [ ] T022 PostgreSQL integration tests in `internal/dao/prep_integration_test.go` (`//go:build integration`): every row of quickstart's part 1 table that says "Integration", including two connections logging at once, the count property test, ownership, and byte-identical logged days
-- [ ] T023 Document "Meal prep (contract 1.30.0)", the new code, the export line, and the version history in `docs/CONTRACTS.md`; regenerate Swagger if the repository generates it
+- [ ] T023 Document "Meal prep (contract 1.31.0)", the new code, the export line, and the version history in `docs/CONTRACTS.md`; regenerate Swagger if the repository generates it
 - [ ] T024 Add a smoke step to `scripts/smoke.sh`: save a meal → add a batch → list → cook → log → replay → change → stale → remove → day keeps entries
 
 ## Phase 8: Verification (part 1)
@@ -90,7 +90,7 @@ delivery and is contract 1.30.0. Part 3 (phases 9 to 13) is a second delivery an
 
 ## Phase 13: Verification (part 3)
 
-- [ ] T039 Document drafts and accept as contract 1.31.0 in `docs/CONTRACTS.md`; smoke step with the engine provider; deletion and export coverage for `prep_draft_generations`
+- [ ] T039 Document drafts and accept as contract 1.32.0 in `docs/CONTRACTS.md`; smoke step with the engine provider; deletion and export coverage for `prep_draft_generations`
 - [ ] T040 Run the gate, smoke, and integration suites; record results
 - [ ] T041 With the owner's agreement on the spend, run a measured set of drafts against the provider (cost, latency, cache reads, fallback rate) and record it; recheck research D12 against the live Claude API documentation
 

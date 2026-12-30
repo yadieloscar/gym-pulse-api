@@ -3,8 +3,8 @@ info:
   title: GymPulse Meal Prep Contract
   version: 1.0.0
   description: >-
-    Additive. Part 1 (the prep list, batches, prep logs) is API contract 1.30.0; part 3 (drafts and
-    accept) is 1.31.0 and is marked "part 3" below. Food, Serving, FoodEntry, NutritionDay, the
+    Additive. Part 1 (the prep list, batches, prep logs) is API contract 1.31.0; part 3 (drafts and
+    accept) is 1.32.0 and is marked "part 3" below. Food, Serving, FoodEntry, NutritionDay, the
     Section headings, MealItemInput, and SavedMeal are the shapes documented under "Food logging",
     "Nutrition", and "Saved meals" in docs/CONTRACTS.md. Every mutation requires Idempotency-Key
     equal to operation_key; a verbatim retry replays the first answer.
@@ -12,7 +12,7 @@ paths:
   /api/v1/nutrition/prep:
     get:
       summary: The athlete's prep list, the shopping list for what is still to cook, and what drafts offer
-      description: A 404 without an error code means a server older than contract 1.30.0.
+      description: A 404 without an error code means a server older than contract 1.31.0.
       responses:
         '200': {description: 'Every list is [] when empty', content: {application/json: {schema: {$ref: '#/components/schemas/PrepList'}}}}
   /api/v1/nutrition/prep/batches:

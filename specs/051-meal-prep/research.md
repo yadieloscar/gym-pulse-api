@@ -76,7 +76,8 @@ reasons, caching, prices) come from the Claude API reference bundled with the ag
   `shopping`, and `drafts` (`enabled`, `request`, `limit`, `remaining_today`, `resets_at`).
 - **Rationale**: FR-003, FR-027. The app opens the page with one request and knows whether to show
   "Build my prep" and the request field. An app probes this route to detect the feature; a `404`
-  without an error code means an older server.
+  without an error code means an older server. Since contract 1.30.0 every response also carries
+  `X-GymPulse-Contract`, so an app that has seen a version under 1.31.0 need not ask at all.
 
 ### D7. Limits
 
@@ -221,8 +222,8 @@ reasons, caching, prices) come from the Claude API reference bundled with the ag
 
 ### D17. Two contract versions
 
-- **Decision**: Part 1 is contract 1.30.0 (the prep list, batches, prep logs; `drafts.enabled` is
-  `false`). Part 3 is contract 1.31.0 (drafts and accept). Part 2 needs no API change.
+- **Decision**: Part 1 is contract 1.31.0 (the prep list, batches, prep logs; `drafts.enabled` is
+  `false`). Part 3 is contract 1.32.0 (drafts and accept). Part 2 needs no API change.
 - **Rationale**: Each part ships alone (spec Rollout), and the app gates part 3 on
   `drafts.enabled`.
 

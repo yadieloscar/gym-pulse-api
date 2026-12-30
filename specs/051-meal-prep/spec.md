@@ -4,13 +4,13 @@
 
 **Feature ID**: `gympulse-meal-prep`
 
-**Sibling Spec**: [App specification](../../../gym-pulse-app/specs/081-meal-prep/spec.md)
+**Sibling Spec**: [App specification](../../../gym-pulse-app/specs/082-meal-prep/spec.md)
 
 **Depends on**: API spec 014 `gympulse-food-logging` (foods, food entries, day totals), 028 `gympulse-saved-meals` (saved meals, day headings), and 032 `gympulse-macro-calculator` (targets from the athlete's goal, the meal template engine), all shipped. Part 3 follows the pattern of specs 015 and 016 (a draft the athlete reviews; an in-house engine with a model-backed generator beside it).
 
 **Created**: 2026-12-29
 
-**Status**: Approved 2026-12-30. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input); answered Q4 on 2026-12-30 ("Both, use Claude for the drafts"); and confirmed the other defaults the same day ("defaults are fine"). Three parts, each useful alone, shipped in this order. Nothing is built yet. The wording for `docs/PRODUCT.md` below is not yet applied.
+**Status**: Approved 2026-12-30. The owner chose scope "B" on 2026-12-29, then added two directions the same day (quoted under Input); answered Q4 on 2026-12-30 ("Both, use Claude for the drafts"); and confirmed the other defaults the same day ("defaults are fine"). Three parts, each useful alone, shipped in this order. Nothing is built yet. The wording for `docs/PRODUCT.md` below is not yet applied. Renumbered on 2026-12-30 after another change took this number and contract 1.30.0 on the default branch: part 1 is contract 1.31.0 and part 3 is 1.32.0.
 
 **Input**: User description: "Lets research how to add a meal prep planning feature". After three scopes were set out, the owner answered "B" (batches of a saved meal, a shopping list, and "3 of 5 left"; no meals scheduled on days). Then: "But we also want to combine this with nutritional facts, like what does your body really need for what we are trying to accomplish. Which might overlap with some things", and: "Also ask yourself, how would asking this app be different from just asking normal Claude. We need to keep those two on par because if not whats the purpose".
 
@@ -354,7 +354,7 @@ Section "Nutrition", replacing the parts of "Not a diet product" that say no mea
 
 ## Rollout
 
-1. Part 1 of this API change ships and deploys first. It is additive (the next minor contract version after 1.29.0), so older apps are unaffected. The app's part 1 follows and hides meal prep when the server does not offer it.
+1. Part 1 of this API change ships and deploys first. It is additive (the next minor contract version after 1.30.0), so older apps are unaffected. The app's part 1 follows and hides meal prep when the server does not offer it.
 2. Part 2 is app only and can ship with or after the app's part 1.
 3. Part 3 is built engine first (it is also the checker and the fallback), then the Claude-written draft behind the same request, and ships with both. The provider key is configuration: without it the engine answers and nothing is "disabled". The app shows the draft entry only when the service says drafts are offered.
 4. No backfill: no existing data changes, and nobody has batches until they add one.

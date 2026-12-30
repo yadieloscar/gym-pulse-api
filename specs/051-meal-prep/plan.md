@@ -2,7 +2,7 @@
 
 **Branch**: `claude/keen-bell-fec4o8` | **Date**: 2026-12-30 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `/specs/050-meal-prep/spec.md`
+**Input**: Feature specification from `/specs/051-meal-prep/spec.md`
 
 **Status**: The spec was approved on 2026-12-30: the owner confirmed Q1 to Q3 and Q5 as written
 ("defaults are fine"). The choices this plan recommended for part 3 were put to the owner in the
@@ -14,7 +14,7 @@ owner uses drafts.
 
 Three parts, two of them here.
 
-**Part 1, the prep list (contract 1.30.0).** An athlete adds a batch from a saved meal with a
+**Part 1, the prep list (contract 1.31.0).** An athlete adds a batch from a saved meal with a
 number of portions. Two new owner-scoped tables hold the batch and a copy of the meal's items; no
 values are stored. One read returns what is to cook, what is ready, the last ten finished, and a
 shopping list computed from the batches still to cook. Logging a portion runs in one transaction
@@ -23,7 +23,7 @@ maths and takes one off the count. Five additive routes under `/api/v1/nutrition
 
 **Part 2, prep against the daily target.** No change to this service.
 
-**Part 3, Build my prep (contract 1.31.0).** One request builds a draft from the athlete's daily
+**Part 3, Build my prep (contract 1.32.0).** One request builds a draft from the athlete's daily
 target; nothing is stored. Claude writes it by default, choosing foods from a pantry bundled with
 the service; the service sizes every meal to its share of the target with the calculator's solver
 and computes every number from food facts. The service's own engine writes the draft whenever
@@ -34,7 +34,7 @@ batches to cook in one transaction. Two additive routes and one ledger table.
 ## Workflow and Specialist Scope
 
 - **Feature**: `gympulse-meal-prep`, new scope built on shipped specs 014, 028, and 032; sibling
-  [app spec](../../../gym-pulse-app/specs/081-meal-prep/spec.md). This repository ships and
+  [app spec](../../../gym-pulse-app/specs/082-meal-prep/spec.md). This repository ships and
   deploys first, part by part.
 - **gym-pulse-api-engineering**: route shape, validation placement, transaction design, error
   codes, migrations (this plan, `research.md`, `data-model.md`, `contracts/`).
@@ -90,8 +90,8 @@ four configuration values, contract documentation, one smoke step.
 *GATE: Passed before Phase 0 and re-checked after Phase 1 design.*
 
 - [x] Contract changes are identified in `contracts/meal-prep.openapi.yaml` and land in
-  `docs/CONTRACTS.md` as "Meal prep (contract 1.30.0)" after "Saved meals", with one line in "Data
-  export" for `nutrition.prep_batches`; part 3 adds its routes to the same section as 1.31.0.
+  `docs/CONTRACTS.md` as "Meal prep (contract 1.31.0)" after "Saved meals", with one line in "Data
+  export" for `nutrition.prep_batches`; part 3 adds its routes to the same section as 1.32.0.
 - [x] Authentication, ownership, idempotency, revision, and error behaviour are specified: batches
   are read and locked by `(user_id, id)` with the shared 404; add, change, remove, log, and accept
   use `Idempotency-Key` equal to `operation_key` with ledger replay; change and remove take
@@ -118,7 +118,7 @@ four configuration values, contract documentation, one smoke step.
 ### Documentation (this feature)
 
 ```text
-specs/050-meal-prep/
+specs/051-meal-prep/
 ├── spec.md
 ├── plan.md
 ├── research.md
