@@ -48,6 +48,11 @@ API="${API:-http://localhost:8080}"
 JWT_SECRET="${JWT_SECRET:-local-dev-secret-change-me}"
 USER_ID="${USER_ID:-00000000-0000-0000-0000-000000000001}"
 
+# Response bodies go to a directory of this run's own, so two runs at once
+# (a second checkout, the local gate) never read each other's files.
+SMOKE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX")"
+trap 'rm -rf "$SMOKE_TMP"' EXIT
+
 pass=0
 fail=0
 
@@ -75,12 +80,12 @@ code=$(curl -s -o /dev/null -w "%{http_code}" "$API/health")
 
 # ---------- 2. settings: partial body preserves omitted values ----------
 step "2. PUT /api/v1/settings applies only fields present in a partial body"
-seed_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+seed_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d '{"weekly_goal":5,"weight_unit":"kg","palette":"obsidianEmber"}')
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"abyssCerulean"}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$seed_status" = "200" ] && [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['weekly_goal']==5 and d['weight_unit']=='kg' and d['palette']=='abyssCerulean'" "$body" 2>/dev/null; then
   ok "partial update changed palette and preserved weekly_goal + weight_unit"
 elif [ "$resp" = "401" ]; then
@@ -93,16 +98,16 @@ fi
 step "2b. PUT /api/v1/settings accepts irisViolet and every earlier palette"
 palette_fail=""
 for palette in obsidianEmber abyssCerulean mossChartreuse voltLime oliveCitrine slateMint irisViolet; do
-  resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+  resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
     "${auth[@]}" -H "Content-Type: application/json" -d "{\"palette\":\"$palette\"}")
-  body=$(cat /tmp/smoke.body)
+  body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$resp" != "200" ] || ! python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['palette']==sys.argv[2] and d['weekly_goal']==5 and d['weight_unit']=='kg'" "$body" "$palette" 2>/dev/null; then
     palette_fail="$palette → $resp $body"
     break
   fi
 done
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/settings" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/settings" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ -n "$palette_fail" ]; then
   bad "palette rejected or not returned" "$palette_fail"
 elif [ "$resp" = "200" ] && python3 -c "import json,sys; assert json.loads(sys.argv[1])['palette']=='irisViolet'" "$body" 2>/dev/null; then
@@ -110,9 +115,9 @@ elif [ "$resp" = "200" ] && python3 -c "import json,sys; assert json.loads(sys.a
 else
   bad "GET /api/v1/settings did not return the stored irisViolet ($resp)" "$body"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"neonGrape"}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='body'" "$body" 2>/dev/null; then
   ok "unknown palette → 422 VALIDATION_ERROR field=body"
 else
@@ -121,21 +126,21 @@ fi
 
 # ---------- 2c. settings: custom colours (contract 1.22.0) ----------
 step "2c. PUT /api/v1/settings stores custom_colors and a later partial update keeps it"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d '{"custom_colors":{"active":true,"dark":{"accent":"#ff4fa3","background":"#0E1320","surface":"#1A2233","text":"#F4F6FB"},"light":null}}')
-keep=$(curl -s -o /tmp/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+keep=$(curl -s -o $SMOKE_TMP/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"voltLime"}')
-body=$(cat /tmp/smoke.keep)
+body=$(cat $SMOKE_TMP/smoke.keep)
 if [ "$resp" = "200" ] && [ "$keep" = "200" ] && python3 -c "import json,sys; c=json.loads(sys.argv[1])['custom_colors']; assert c['active'] is True and c['light'] is None and c['dark']['accent']=='#FF4FA3'" "$body" 2>/dev/null; then
   ok "custom_colors stored upper case and kept by a palette-only update"
 else
   bad "custom_colors not stored or not kept (put=$resp keep=$keep)" "$body"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d '{"custom_colors":{"active":true,"dark":{"accent":"#F4A","background":"#0E1320","surface":"#1A2233","text":"#F4F6FB"}}}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='body'" "$body" 2>/dev/null; then
   ok "malformed colour → 422 VALIDATION_ERROR field=body"
 else
@@ -144,30 +149,30 @@ fi
 
 # ---------- 2d. settings: saved colours (contract 1.23.0) ----------
 step "2d. PUT /api/v1/settings stores saved_colors upper case without repeats"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"saved_colors":["#ffe600","#0E1320","#FFE600"]}')
-keep=$(curl -s -o /tmp/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+keep=$(curl -s -o $SMOKE_TMP/smoke.keep -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"palette":"voltLime"}')
-body=$(cat /tmp/smoke.keep)
+body=$(cat $SMOKE_TMP/smoke.keep)
 if [ "$resp" = "200" ] && [ "$keep" = "200" ] && python3 -c "import json,sys; assert json.loads(sys.argv[1])['saved_colors']==['#FFE600','#0E1320']" "$body" 2>/dev/null; then
   ok "saved_colors stored and kept by a palette-only update"
 else
   bad "saved_colors not stored or not kept (put=$resp keep=$keep)" "$body"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"saved_colors":["#FFF"]}')
 if [ "$resp" = "422" ]; then
   ok "malformed saved colour → 422"
 else
-  bad "malformed saved colour expected 422, got $resp" "$(cat /tmp/smoke.body)"
+  bad "malformed saved colour expected 422, got $resp" "$(cat $SMOKE_TMP/smoke.body)"
 fi
 
 # ---------- 3. settings: weekly_goal=1 must succeed ----------
 step "3. PUT /api/v1/settings with weekly_goal=1 should 200 (onboarding regression)"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/settings" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d '{"weekly_goal":1,"weight_unit":"lb"}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 case "$resp" in
   200) ok "weekly_goal=1 accepted (body: $body)" ;;
   400) bad "weekly_goal=1 rejected — validator min reverted to 3?" "$body" ;;
@@ -177,8 +182,8 @@ esac
 
 # ---------- 4. distribution shape ----------
 step "4. GET /api/v1/stats/distribution returns {types: TypeDistribution[]}"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/stats/distribution" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/stats/distribution" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" != "200" ]; then
   bad "expected 200, got $resp" "$body"
 elif python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, dict) and 'types' in d and (d['types'] is None or isinstance(d['types'], list))" "$body" 2>/dev/null; then
@@ -189,8 +194,8 @@ fi
 
 # ---------- 5. exercise catalog ----------
 step "5. GET /api/v1/exercises returns {exercises: [...]} with seeded catalog"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" != "200" ]; then
   bad "expected 200, got $resp" "$body"
 elif python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, dict) and isinstance(d.get('exercises'), list) and len(d['exercises']) > 50 and {'name','category','modality'} <= set(d['exercises'][0])" "$body" 2>/dev/null; then
@@ -208,15 +213,15 @@ legacy_template_resp=$(curl -s -w $'\n%{http_code}' -X POST "$API/api/v1/templat
 legacy_template_status=${legacy_template_resp##*$'\n'}
 legacy_template_body=${legacy_template_resp%$'\n'*}
 legacy_template_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$legacy_template_body" 2>/dev/null || true)
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/plan/weekly" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/plan/weekly" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d "{\"days\":[{\"weekday\":1,\"template_id\":\"$legacy_template_id\",\"rest\":false},{\"weekday\":3,\"rest\":true}]}" )
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$legacy_template_status" != "201" ] || [ -z "$legacy_template_id" ] || [ "$resp" != "200" ]; then
   bad "PUT weekly plan expected 200, got $resp" "$body"
 else
-  resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/plan" "${auth[@]}")
-  body=$(cat /tmp/smoke.body)
+  resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/plan" "${auth[@]}")
+  body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d.get('weekly'), list) and len(d['weekly'])==2 and isinstance(d.get('overrides'), list)" "$body" 2>/dev/null; then
     ok "weekly plan stored and returned (body: $(echo "$body" | head -c 120)...)"
   else
@@ -227,8 +232,8 @@ fi
 # ---------- 7. exercise set history wired ----------
 step "7. GET /api/v1/exercises/history returns an array"
 rand=$(python3 -c "import uuid; print(uuid.uuid4())")
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/history?ids=$rand" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/history?ids=$rand" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list)" "$body" 2>/dev/null; then
   ok "exercise history endpoint returns an array (body: $(echo "$body" | head -c 80))"
 else
@@ -237,8 +242,8 @@ fi
 
 # ---------- 8. exercise records wired ----------
 step "8. GET /api/v1/exercises/records returns an array"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/records?ids=$rand" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/records?ids=$rand" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list)" "$body" 2>/dev/null; then
   ok "exercise records endpoint returns an array (body: $(echo "$body" | head -c 60))"
 else
@@ -247,15 +252,15 @@ fi
 
 # ---------- 8b. exercise progression wired ----------
 step "8b. GET /api/v1/exercises/progression returns an array and validates weeks"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/progression?ids=$rand&weeks=12" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/progression?ids=$rand&weeks=12" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list)" "$body" 2>/dev/null; then
   ok "exercise progression endpoint returns an array (body: $(echo "$body" | head -c 60))"
 else
   bad "GET exercises/progression expected 200 array, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/progression?ids=$rand&weeks=53" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/progression?ids=$rand&weeks=53" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['details']['field']=='weeks'" "$body" 2>/dev/null; then
   ok "exercise progression rejects weeks=53 with field weeks"
 else
@@ -264,15 +269,15 @@ fi
 
 # ---------- 8b2. exercise sessions wired (contract 1.18.0) ----------
 step "8b2. GET /api/v1/exercises/sessions returns a page and validates its query"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/sessions?exercise_id=$rand&name=smoke%20lift&limit=5" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/sessions?exercise_id=$rand&name=smoke%20lift&limit=5" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert set(d)=={'sessions','next_before','heaviest'}; assert isinstance(d['sessions'], list)" "$body" 2>/dev/null; then
   ok "exercise sessions endpoint returns sessions, next_before, heaviest (body: $(echo "$body" | head -c 60))"
 else
   bad "GET exercises/sessions expected 200 page, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/sessions" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/sessions" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['details']['field']=='exercise_id'" "$body" 2>/dev/null; then
   ok "exercise sessions rejects a request that names no lift"
 else
@@ -281,15 +286,15 @@ fi
 
 # ---------- 8b3. lift records wired (contract 1.27.0) ----------
 step "8b3. GET /api/v1/exercises/lift-records returns an array and validates weeks"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=12" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=12" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list); assert all(set(r)=={'name','catalog_id','names','kind','record','previous','other_best','weeks'} for r in d)" "$body" 2>/dev/null; then
   ok "lift records endpoint returns an array (body: $(echo "$body" | head -c 60))"
 else
   bad "GET exercises/lift-records expected 200 array, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=53" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercises/lift-records?weeks=53" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['details']['field']=='weeks'" "$body" 2>/dev/null; then
   ok "lift records rejects weeks=53 with field weeks"
 else
@@ -298,17 +303,17 @@ fi
 
 # ---------- 8c. stretch library wired (contract 1.16.0) ----------
 step "8c. GET /api/v1/stretching/library returns the library and PUT validates moves"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/stretching/library" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/stretching/library" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert set(d)=={'revision','moves','routines','updated_at'}; assert isinstance(d['revision'], int) and isinstance(d['moves'], list) and isinstance(d['routines'], list); assert d['revision']>0 or (d['moves']==[] and d['routines']==[] and d['updated_at'] is None)" "$body" 2>/dev/null; then
   ok "stretch library endpoint returns revision, moves, routines, updated_at (body: $(echo "$body" | head -c 60))"
 else
   bad "GET stretching/library expected 200 library, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/stretching/library" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/stretching/library" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-stretch-bad" \
   -d '{"expected_revision":0,"operation_key":"smoke-stretch-bad","moves":[{"id":"couch","name":"Couch stretch","mode":"hold","hold_seconds":45}],"routines":[]}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='moves'" "$body" 2>/dev/null; then
   ok "stretch library rejects a move id without my- with field moves"
 else
@@ -317,15 +322,15 @@ fi
 
 # ---------- 8d. weeks off wired (contract 1.17.0) ----------
 step "8d. GET /api/v1/weeks-off lists weeks and PUT refuses a day that is not a Monday"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/weeks-off?from=2026-01-01&to=2026-12-31" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/weeks-off?from=2026-01-01&to=2026-12-31" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert set(d)=={'weeks_off'} and isinstance(d['weeks_off'], list)" "$body" 2>/dev/null; then
   ok "weeks off endpoint returns a weeks_off list (body: $(echo "$body" | head -c 60))"
 else
   bad "GET weeks-off expected 200 list, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/weeks-off/2026-11-24" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/weeks-off/2026-11-24" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='week_start'" "$body" 2>/dev/null; then
   ok "PUT weeks-off refuses a Tuesday with field week_start"
 else
@@ -334,16 +339,16 @@ fi
 
 # ---------- 8e. exercise notes wired (contract 1.19.0) ----------
 step "8e. GET /api/v1/exercise-notes lists notes and PUT refuses a missing exercise name"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/exercise-notes" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/exercise-notes" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert set(d)=={'exercise_notes'} and isinstance(d['exercise_notes'], list)" "$body" 2>/dev/null; then
   ok "exercise notes endpoint returns an exercise_notes list (body: $(echo "$body" | head -c 60))"
 else
   bad "GET exercise-notes expected 200 list, got $resp" "$(echo "$body" | head -c 200)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/exercise-notes" "${auth[@]}" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/exercise-notes" "${auth[@]}" \
   -H "Content-Type: application/json" -d '{"note":"seat height 4"}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='exercise_name'" "$body" 2>/dev/null; then
   ok "PUT exercise-notes refuses a missing name with field exercise_name"
 else
@@ -352,8 +357,8 @@ fi
 
 # ---------- 8f. program recap wired (contract 1.20.0) ----------
 step "8f. GET /api/v1/programs/{id}/recap answers 404 NOT_FOUND for an unknown program"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/programs/00000000-0000-4000-8000-000000000000/recap" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/programs/00000000-0000-4000-8000-000000000000/recap" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "404" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='NOT_FOUND'" "$body" 2>/dev/null; then
   ok "program recap route is wired and hides an unknown program"
 else
@@ -362,19 +367,19 @@ fi
 
 # ---------- 8g. supersets and circuits (contract 1.25.0) ----------
 step "8g. a saved workout keeps a superset, clears a group of one, and refuses members that are apart"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
   -H "Content-Type: application/json" \
   -d '{"name":"Smoke Superset","type_id":"push","subtype_id":"hypertrophy","exercises":[{"name":"Smoke Bench","sort_order":1,"sets":3,"reps":8,"superset_group":1},{"name":"Smoke Row","sort_order":2,"sets":3,"reps":10,"superset_group":1},{"name":"Smoke Curl","sort_order":3,"sets":2,"reps":12,"superset_group":7}]}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "201" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert [e['superset_group'] for e in d['exercises']]==[1,1,None]" "$body" 2>/dev/null; then
   ok "POST /templates returns superset_group on every exercise: [1, 1, null]"
 else
   bad "POST templates with a superset expected 201 and groups [1,1,null], got $resp" "$(echo "$body" | head -c 300)"
 fi
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/templates" "${auth[@]}" \
   -H "Content-Type: application/json" \
   -d '{"name":"Smoke Apart","type_id":"push","subtype_id":"hypertrophy","exercises":[{"name":"Smoke Bench","sort_order":1,"sets":3,"reps":8,"superset_group":1},{"name":"Smoke Curl","sort_order":2,"sets":2,"reps":12},{"name":"Smoke Row","sort_order":3,"sets":3,"reps":10,"superset_group":1}]}')
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['code']=='VALIDATION_ERROR' and d['details']['field']=='exercises'" "$body" 2>/dev/null; then
   ok "POST /templates refuses a superset whose members are apart with field exercises"
 else
@@ -383,8 +388,8 @@ fi
 
 # ---------- 9. weekly volume series ----------
 step "9. GET /api/v1/stats/volume?weeks=4 returns a 4-week series"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/stats/volume?weeks=4" "${auth[@]}")
-body=$(cat /tmp/smoke.body)
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/stats/volume?weeks=4" "${auth[@]}")
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert isinstance(d, list) and len(d)==4 and {'week_start','volume'} <= set(d[0])" "$body" 2>/dev/null; then
   ok "volume returns a continuous 4-week series (body: $(echo "$body" | head -c 80))"
 else
@@ -394,10 +399,10 @@ fi
 # ---------- 10. goal-based training happy path ----------
 step "10. Goal profile → starter program → scheduled workout → participation"
 profile_op="smoke-profile-v1"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $profile_op" \
   -d "{\"primary_goal\":\"strength\",\"available_days\":[1,4],\"usual_activity\":\"moderate\",\"experience\":\"beginner\",\"equipment\":[\"bodyweight\"],\"session_duration_minutes\":45,\"timezone\":\"UTC\",\"preferences\":{},\"expected_revision\":0,\"operation_key\":\"$profile_op\"}")
-body=$(cat /tmp/smoke.body)
+body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$resp" != "200" ] || ! python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['primary_goal']=='strength' and d['revision']>=1" "$body" 2>/dev/null; then
   bad "training profile expected 200 with primary_goal=strength, got $resp" "$(echo "$body" | head -c 240)"
 else
@@ -405,19 +410,19 @@ else
   profile_initial_body=$body
   profile_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body")
   profile_advance_op="smoke-profile-v2"
-  profile_advance_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+  profile_advance_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $profile_advance_op" \
     -d "{\"session_duration_minutes\":50,\"expected_revision\":$profile_revision,\"operation_key\":\"$profile_advance_op\"}")
-  profile_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+  profile_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $profile_op" \
     -d "{\"primary_goal\":\"strength\",\"available_days\":[1,4],\"usual_activity\":\"moderate\",\"experience\":\"beginner\",\"equipment\":[\"bodyweight\"],\"session_duration_minutes\":45,\"timezone\":\"UTC\",\"preferences\":{},\"expected_revision\":0,\"operation_key\":\"$profile_op\"}")
-  profile_replay_body=$(cat /tmp/smoke.body)
-  profile_conflict_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+  profile_replay_body=$(cat $SMOKE_TMP/smoke.body)
+  profile_conflict_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $profile_op" \
     -d "{\"primary_goal\":\"strength\",\"available_days\":[1,4],\"usual_activity\":\"moderate\",\"experience\":\"beginner\",\"equipment\":[\"bodyweight\"],\"session_duration_minutes\":46,\"timezone\":\"UTC\",\"preferences\":{},\"expected_revision\":0,\"operation_key\":\"$profile_op\"}")
-  profile_conflict_body=$(cat /tmp/smoke.body)
-  profile_current_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/training-profile" "${auth[@]}")
-  profile_current_body=$(cat /tmp/smoke.body)
+  profile_conflict_body=$(cat $SMOKE_TMP/smoke.body)
+  profile_current_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/training-profile" "${auth[@]}")
+  profile_current_body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$profile_advance_status" = "200" ] && [ "$profile_replay_status" = "200" ] && [ "$profile_conflict_status" = "409" ] && [ "$profile_current_status" = "200" ] && \
     python3 -c "import json,sys; original,replay,conflict,current=map(json.loads,sys.argv[1:]); assert original==replay and conflict['code']=='IDEMPOTENCY_CONFLICT' and current['session_duration_minutes']==50 and current['revision']>original['revision']" "$profile_initial_body" "$profile_replay_body" "$profile_conflict_body" "$profile_current_body" 2>/dev/null; then
     ok "profile retry replayed the original response after a later revision without reverting state"
@@ -431,16 +436,16 @@ else
   # goes back to UTC whether or not the non-UTC save succeeded.
   tz_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$profile_current_body" 2>/dev/null || echo 0)
   tz_set_op="smoke-profile-tz-set"
-  tz_set_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+  tz_set_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $tz_set_op" \
     -d "{\"timezone\":\"America/New_York\",\"expected_revision\":$tz_revision,\"operation_key\":\"$tz_set_op\"}")
-  tz_set_body=$(cat /tmp/smoke.body)
+  tz_set_body=$(cat $SMOKE_TMP/smoke.body)
   tz_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$tz_set_body" 2>/dev/null || echo "$tz_revision")
   tz_reset_op="smoke-profile-tz-reset"
-  tz_reset_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
+  tz_reset_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/training-profile" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $tz_reset_op" \
     -d "{\"timezone\":\"UTC\",\"expected_revision\":$tz_revision,\"operation_key\":\"$tz_reset_op\"}")
-  tz_reset_body=$(cat /tmp/smoke.body)
+  tz_reset_body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$tz_set_status" = "200" ] && [ "$tz_reset_status" = "200" ] && \
     python3 -c "import json,sys; s,r=map(json.loads,sys.argv[1:]); assert s['timezone']=='America/New_York' and r['timezone']=='UTC' and r['revision']>s['revision']" "$tz_set_body" "$tz_reset_body" 2>/dev/null; then
     ok "training profile accepted a non-UTC IANA timezone, then returned to UTC"
@@ -451,25 +456,25 @@ else
   adopt_op="smoke-adopt-legacy-v1"
   adopt_payload="{\"operation_key\":\"$adopt_op\",\"expected_revision\":0}"
   curl -s -w $'\n%{http_code}' -X POST "$API/api/v1/programs/adopt-legacy" \
-    "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $adopt_op" -d "$adopt_payload" > /tmp/smoke.adopt.1 &
+    "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $adopt_op" -d "$adopt_payload" > $SMOKE_TMP/smoke.adopt.1 &
   adopt_pid_1=$!
   curl -s -w $'\n%{http_code}' -X POST "$API/api/v1/programs/adopt-legacy" \
-    "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $adopt_op" -d "$adopt_payload" > /tmp/smoke.adopt.2 &
+    "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $adopt_op" -d "$adopt_payload" > $SMOKE_TMP/smoke.adopt.2 &
   adopt_pid_2=$!
   wait "$adopt_pid_1"
   wait "$adopt_pid_2"
-  adopt_result=$(cat /tmp/smoke.adopt.1)
+  adopt_result=$(cat $SMOKE_TMP/smoke.adopt.1)
   adopt_status=${adopt_result##*$'\n'}
   adopt_body=${adopt_result%$'\n'*}
-  adopt_replay_result=$(cat /tmp/smoke.adopt.2)
+  adopt_replay_result=$(cat $SMOKE_TMP/smoke.adopt.2)
   adopt_replay_status=${adopt_replay_result##*$'\n'}
   adopt_replay_body=${adopt_replay_result%$'\n'*}
   adopt_program_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['program']['id'])" "$adopt_body" 2>/dev/null || true)
   adopt_again_op="smoke-adopt-legacy-v2"
-  adopt_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs/adopt-legacy" \
+  adopt_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs/adopt-legacy" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $adopt_again_op" \
     -d "{\"operation_key\":\"$adopt_again_op\",\"expected_revision\":0}")
-  adopt_again_body=$(cat /tmp/smoke.body)
+  adopt_again_body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$adopt_status" = "200" ] && [ "$adopt_replay_status" = "200" ] && [ "$adopt_again_status" = "200" ] && [ -n "$adopt_program_id" ] && \
     python3 -c "import json,sys; a,r,n=map(json.loads,sys.argv[1:]); assert a==r and a['adopted'] is True and n['adopted'] is False and a['program']['id']==n['program']['id'] and len(a['schedule'])==1" "$adopt_body" "$adopt_replay_body" "$adopt_again_body" 2>/dev/null; then
     ok "concurrent legacy adoption created once; exact replay and later retry created no duplicates"
@@ -477,27 +482,27 @@ else
     bad "legacy adoption/replay failed (create=$adopt_status replay=$adopt_replay_status again=$adopt_again_status)" "$(echo "$adopt_again_body" | head -c 280)"
   fi
 
-  range_ok_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=2030-01-01&to=2031-01-01" "${auth[@]}")
-  range_reject_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=2030-01-01&to=2031-01-02" "${auth[@]}")
-  range_reject_body=$(cat /tmp/smoke.body)
+  range_ok_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=2030-01-01&to=2031-01-01" "${auth[@]}")
+  range_reject_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=2030-01-01&to=2031-01-02" "${auth[@]}")
+  range_reject_body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$range_ok_status" = "200" ] && [ "$range_reject_status" = "422" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['details']['field']=='range'" "$range_reject_body" 2>/dev/null; then
     ok "366 inclusive dates accepted and 367 rejected with field=range"
   else
     bad "shared range boundary failed (366=$range_ok_status 367=$range_reject_status)" "$range_reject_body"
   fi
 
-  resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/starter-programs?primary_goal=strength&available_days=2&experience=beginner&equipment=bodyweight&session_duration_minutes=45" "${auth[@]}")
-  body=$(cat /tmp/smoke.body)
+  resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/starter-programs?primary_goal=strength&available_days=2&experience=beginner&equipment=bodyweight&session_duration_minutes=45" "${auth[@]}")
+  body=$(cat $SMOKE_TMP/smoke.body)
   starter_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['starter_programs'][0]['id'])" "$body" 2>/dev/null || true)
   starter_version=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['starter_programs'][0]['version'])" "$body" 2>/dev/null || true)
   if [ "$resp" != "200" ] || [ -z "$starter_id" ]; then
     bad "starter-programs returned no deterministic strength candidate" "$(echo "$body" | head -c 240)"
   else
     clone_op="smoke-clone-strength-v1"
-    resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs/from-starter" \
+    resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs/from-starter" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $clone_op" \
       -d "{\"starter_program_id\":\"$starter_id\",\"starter_version\":$starter_version,\"name\":\"Smoke Strength\",\"operation_key\":\"$clone_op\"}")
-    body=$(cat /tmp/smoke.body)
+    body=$(cat $SMOKE_TMP/smoke.body)
     program_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$body" 2>/dev/null || true)
     program_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body" 2>/dev/null || true)
     if [ "$resp" != "201" ] || [ -z "$program_id" ]; then
@@ -512,10 +517,10 @@ PY
 )
 EOF
       materialize_op="smoke-materialize-week-v1"
-      resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/schedule/materialize" \
+      resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/schedule/materialize" \
         "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $materialize_op" \
         -d "{\"program_id\":\"$program_id\",\"from\":\"$week_from\",\"to\":\"$week_to\",\"operation_key\":\"$materialize_op\",\"expected_revision\":$program_revision}")
-      body=$(cat /tmp/smoke.body)
+      body=$(cat $SMOKE_TMP/smoke.body)
       workout_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['scheduled_workouts'][0]['id'])" "$body" 2>/dev/null || true)
       set_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['scheduled_workouts'][0]['required_sets'][0]['id'])" "$body" 2>/dev/null || true)
       correction_set_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['scheduled_workouts'][0]['required_sets'][1]['id'])" "$body" 2>/dev/null || true)
@@ -526,11 +531,11 @@ EOF
       else
         foreign_set_id=$(python3 -c "import uuid; print(uuid.uuid4())")
         rollback_op="smoke-required-rollback-v1"
-        rollback_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$foreign_set_id" \
+        rollback_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$foreign_set_id" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $rollback_op" \
           -d "{\"operation_key\":\"$rollback_op\",\"expected_revision\":$workout_revision,\"actual_reps\":10,\"completed\":true}")
-        rollback_sessions_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/workout-sessions?from=$week_from&to=$week_to" "${auth[@]}")
-        rollback_sessions_body=$(cat /tmp/smoke.body)
+        rollback_sessions_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/workout-sessions?from=$week_from&to=$week_to" "${auth[@]}")
+        rollback_sessions_body=$(cat $SMOKE_TMP/smoke.body)
         if [ "$rollback_status" = "404" ] && [ "$rollback_sessions_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert not any(x.get('scheduled_workout_id')==sys.argv[2] for x in d['workout_sessions'])" "$rollback_sessions_body" "$workout_id" 2>/dev/null; then
           ok "failed required-set mutation rolled back lazy session creation"
         else
@@ -538,61 +543,61 @@ EOF
         fi
 
         set_op="smoke-check-required-v1"
-        resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
+        resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $set_op" \
           -d "{\"operation_key\":\"$set_op\",\"expected_revision\":$workout_revision,\"actual_reps\":10,\"completed\":true}")
-        body=$(cat /tmp/smoke.body)
+        body=$(cat $SMOKE_TMP/smoke.body)
         required_status=$resp
         required_body=$body
         required_revision=$workout_revision
         workout_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body" 2>/dev/null || true)
         extra_op="smoke-extra-set-v1"
-        resp_extra=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/extra-sets" \
+        resp_extra=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/extra-sets" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $extra_op" \
           -d "{\"operation_key\":\"$extra_op\",\"expected_revision\":$workout_revision,\"exercise_id\":$set_catalog_json,\"exercise_name\":\"Air Squat\",\"exercise_category\":\"legs\",\"exercise_modality\":\"strength\",\"set_index\":1,\"actual_reps\":20,\"completed\":true}")
-        body=$(cat /tmp/smoke.body)
+        body=$(cat $SMOKE_TMP/smoke.body)
         extra_body=$body
         workout_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body" 2>/dev/null || true)
         complete_op="smoke-complete-incomplete-v1"
-        resp_complete=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/complete" \
+        resp_complete=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/complete" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $complete_op" \
           -d "{\"operation_key\":\"$complete_op\",\"expected_revision\":$workout_revision}")
-        body=$(cat /tmp/smoke.body)
+        body=$(cat $SMOKE_TMP/smoke.body)
         complete_body=$body
         complete_revision=$workout_revision
         finalized_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body" 2>/dev/null || true)
         status=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['status'])" "$body" 2>/dev/null || true)
 
         correction_op="smoke-correct-finalized-v1"
-        correction_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$correction_set_id" \
+        correction_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$correction_set_id" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $correction_op" \
           -d "{\"operation_key\":\"$correction_op\",\"expected_revision\":$finalized_revision,\"actual_reps\":8,\"completed\":true}")
-        correction_body=$(cat /tmp/smoke.body)
+        correction_body=$(cat $SMOKE_TMP/smoke.body)
         correction_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$correction_body" 2>/dev/null || true)
         target_op="smoke-target-finalized-v1"
-        target_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/scheduled-workouts/$workout_id/sets/$correction_set_id/target" \
+        target_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/scheduled-workouts/$workout_id/sets/$correction_set_id/target" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $target_op" \
           -d "{\"operation_key\":\"$target_op\",\"expected_revision\":$correction_revision,\"target_reps\":9}")
-        target_body=$(cat /tmp/smoke.body)
+        target_body=$(cat $SMOKE_TMP/smoke.body)
         finalized_extra_op="smoke-extra-finalized-v1"
-        finalized_extra_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/extra-sets" \
+        finalized_extra_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/extra-sets" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $finalized_extra_op" \
           -d "{\"operation_key\":\"$finalized_extra_op\",\"expected_revision\":$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$target_body" 2>/dev/null || true),\"exercise_id\":null,\"exercise_name\":\"Too late\",\"exercise_category\":\"legs\",\"exercise_modality\":\"strength\",\"set_index\":2,\"completed\":true}")
 
-        required_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
+        required_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $set_op" \
           -d "{\"operation_key\":\"$set_op\",\"expected_revision\":$required_revision,\"actual_reps\":10,\"completed\":true}")
-        required_replay_body=$(cat /tmp/smoke.body)
-        required_conflict_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
+        required_replay_body=$(cat $SMOKE_TMP/smoke.body)
+        required_conflict_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/scheduled-workouts/$workout_id/sets/$set_id" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $set_op" \
           -d "{\"operation_key\":\"$set_op\",\"expected_revision\":$required_revision,\"actual_reps\":9,\"completed\":true}")
-        required_conflict_body=$(cat /tmp/smoke.body)
-        complete_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/complete" \
+        required_conflict_body=$(cat $SMOKE_TMP/smoke.body)
+        complete_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/complete" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $complete_op" \
           -d "{\"operation_key\":\"$complete_op\",\"expected_revision\":$complete_revision}")
-        complete_replay_body=$(cat /tmp/smoke.body)
-        resp_part=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$week_from&to=$week_to" "${auth[@]}")
-        participation_body=$(cat /tmp/smoke.body)
+        complete_replay_body=$(cat $SMOKE_TMP/smoke.body)
+        resp_part=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$week_from&to=$week_to" "${auth[@]}")
+        participation_body=$(cat $SMOKE_TMP/smoke.body)
         if [ "$required_status" = "200" ] && [ "$resp_extra" = "201" ] && [ "$resp_complete" = "200" ] && [ "$status" = "incomplete" ] && [ "$correction_status" = "200" ] && [ "$target_status" = "200" ] && [ "$finalized_extra_status" = "409" ] && [ "$required_replay_status" = "200" ] && [ "$required_conflict_status" = "409" ] && [ "$complete_replay_status" = "200" ] && [ "$resp_part" = "200" ] && \
           python3 -c "import json,sys; original,replay,extra,complete,correction,target,complete_replay,conflict,participation=map(json.loads,sys.argv[1:]); assert original==replay and complete==complete_replay and correction['finalized_at']==complete['finalized_at'] and correction['status']=='incomplete' and target['status']=='incomplete' and all(x.get('exercise_id') is None for x in extra['extra_sets']) and conflict['code']=='IDEMPOTENCY_CONFLICT' and any(x['participated'] for x in participation['participation'])" "$required_body" "$required_replay_body" "$extra_body" "$complete_body" "$correction_body" "$target_body" "$complete_replay_body" "$required_conflict_body" "$participation_body" 2>/dev/null; then
           ok "retries stayed exact; history corrections preserved finalization and participation"
@@ -605,19 +610,19 @@ EOF
         resolved_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$correction_body" 2>/dev/null || true)
         target_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$target_body" 2>/dev/null || echo "$resolved_revision")
         skip_op="smoke-skip-incomplete-v1"
-        skip_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/skip" \
+        skip_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/skip" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $skip_op" \
           -d "{\"operation_key\":\"$skip_op\",\"expected_revision\":$target_revision}")
-        skip_body=$(cat /tmp/smoke.body)
+        skip_body=$(cat $SMOKE_TMP/smoke.body)
         unskip_op="smoke-unskip-unresolved-v1"
-        unskip_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/unskip" \
+        unskip_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/unskip" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $unskip_op" \
           -d "{\"operation_key\":\"$unskip_op\",\"expected_revision\":$target_revision}")
-        unskip_body=$(cat /tmp/smoke.body)
-        mismatch_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/skip" \
+        unskip_body=$(cat $SMOKE_TMP/smoke.body)
+        mismatch_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$workout_id/skip" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: other-key" \
           -d "{\"operation_key\":\"$skip_op\",\"expected_revision\":$target_revision}")
-        missing_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$(python3 -c 'import uuid; print(uuid.uuid4())')/skip" \
+        missing_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$(python3 -c 'import uuid; print(uuid.uuid4())')/skip" \
           "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-skip-missing-v1" \
           -d "{\"operation_key\":\"smoke-skip-missing-v1\",\"expected_revision\":1}")
         if [ "$skip_status" = "409" ] && [ "$unskip_status" = "200" ] && [ "$mismatch_status" = "422" ] && [ "$missing_status" = "404" ] && \
@@ -638,10 +643,10 @@ session_ids=""
 for suffix in a b; do
   session_op="smoke-off-plan-$suffix-v1"
   session_payload="{\"scheduled_workout_id\":null,\"date\":\"$session_date\",\"name\":\"Off-plan $suffix\",\"operation_key\":\"$session_op\",\"expected_revision\":0}"
-  resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/workout-sessions" \
+  resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/workout-sessions" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $session_op" \
     -d "$session_payload")
-  body=$(cat /tmp/smoke.body)
+  body=$(cat $SMOKE_TMP/smoke.body)
   session_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$body" 2>/dev/null || true)
   [ "$resp" = "201" ] && session_ids="$session_ids $session_id"
   if [ "$suffix" = "a" ]; then
@@ -649,9 +654,9 @@ for suffix in a b; do
     first_session_body=$body
     first_session_status=$resp
     first_session_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$body" 2>/dev/null || true)
-    first_session_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/workout-sessions" \
+    first_session_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/workout-sessions" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $session_op" -d "$session_payload")
-    first_session_replay_body=$(cat /tmp/smoke.body)
+    first_session_replay_body=$(cat $SMOKE_TMP/smoke.body)
   fi
 done
 if [ "$(echo "$session_ids" | xargs -n1 | sort -u | wc -l | tr -d ' ')" = "2" ] && [ "$first_session_status" = "201" ] && [ "$first_session_replay_status" = "201" ] && \
@@ -663,18 +668,18 @@ fi
 
 session_complete_op="smoke-complete-session-v1"
 session_complete_payload="{\"status\":\"completed\",\"operation_key\":\"$session_complete_op\",\"expected_revision\":$first_session_revision}"
-session_complete_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
+session_complete_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $session_complete_op" -d "$session_complete_payload")
-session_complete_body=$(cat /tmp/smoke.body)
-session_complete_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
+session_complete_body=$(cat $SMOKE_TMP/smoke.body)
+session_complete_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $session_complete_op" -d "$session_complete_payload")
-session_complete_replay_body=$(cat /tmp/smoke.body)
-session_complete_conflict_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
+session_complete_replay_body=$(cat $SMOKE_TMP/smoke.body)
+session_complete_conflict_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PATCH "$API/api/v1/workout-sessions/$first_session_id" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $session_complete_op" \
   -d "{\"status\":\"active\",\"operation_key\":\"$session_complete_op\",\"expected_revision\":$first_session_revision}")
-session_complete_conflict_body=$(cat /tmp/smoke.body)
-session_participation_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$session_date&to=$session_date" "${auth[@]}")
-session_participation_body=$(cat /tmp/smoke.body)
+session_complete_conflict_body=$(cat $SMOKE_TMP/smoke.body)
+session_participation_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$session_date&to=$session_date" "${auth[@]}")
+session_participation_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$session_complete_status" = "200" ] && [ "$session_complete_replay_status" = "200" ] && [ "$session_complete_conflict_status" = "409" ] && [ "$session_participation_status" = "200" ] && \
   python3 -c "import json,sys; a,r,c,p=map(json.loads,sys.argv[1:]); assert a==r and a['status']=='completed' and c['code']=='IDEMPOTENCY_CONFLICT' and any(x['date']==a['date'] and x['participated'] for x in p['participation'])" "$session_complete_body" "$session_complete_replay_body" "$session_complete_conflict_body" "$session_participation_body" 2>/dev/null; then
   ok "session completion replayed exactly and participation committed atomically"
@@ -693,41 +698,41 @@ template_body=${template_resp%$'\n'*}
 template_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$template_body" 2>/dev/null || true)
 exercise_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['exercises'][0]['id'])" "$template_body" 2>/dev/null || true)
 
-create_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+create_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d "{\"date\":\"$log_date\",\"type_id\":\"push\",\"subtype_id\":\"hypertrophy\",\"template_id\":\"$template_id\",\"session_notes\":\"original\",\"overrides\":[{\"exercise_id\":\"$exercise_id\",\"actual_sets\":3,\"actual_reps\":8,\"actual_weight\":135,\"notes\":\"original override\",\"skipped\":false}],\"set_logs\":[{\"exercise_id\":\"$exercise_id\",\"set_index\":1,\"target_reps\":8,\"target_weight\":135,\"actual_reps\":8,\"actual_weight\":135,\"duration_seconds\":null,\"completed\":true}]}")
 
-notes_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
+notes_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"session_notes":"notes only"}')
-notes_body=$(cat /tmp/smoke.body)
+notes_body=$(cat $SMOKE_TMP/smoke.body)
 notes_preserved=false
 if [ "$notes_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['session_notes']=='notes only' and len(d['overrides'])==1 and len(d['set_logs'])==1 and d['set_logs'][0]['actual_reps']==8" "$notes_body" 2>/dev/null; then
   notes_preserved=true
 fi
 
-overrides_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
+overrides_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d "{\"overrides\":[{\"exercise_id\":\"$exercise_id\",\"actual_sets\":4,\"actual_reps\":6,\"actual_weight\":145,\"notes\":\"override only\",\"skipped\":false}]}")
-overrides_body=$(cat /tmp/smoke.body)
+overrides_body=$(cat $SMOKE_TMP/smoke.body)
 overrides_preserved=false
 if [ "$overrides_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['session_notes']=='notes only' and len(d['overrides'])==1 and d['overrides'][0]['actual_sets']==4 and len(d['set_logs'])==1 and d['set_logs'][0]['actual_reps']==8" "$overrides_body" 2>/dev/null; then
   overrides_preserved=true
 fi
 
 foreign_exercise_id=$(python3 -c "import uuid; print(uuid.uuid4())")
-rollback_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
+rollback_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d "{\"set_logs\":[{\"exercise_id\":\"$foreign_exercise_id\",\"set_index\":1,\"actual_reps\":5,\"completed\":true}]}")
-readback_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs/$log_date" "${auth[@]}")
-rollback_body=$(cat /tmp/smoke.body)
+readback_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/logs/$log_date" "${auth[@]}")
+rollback_body=$(cat $SMOKE_TMP/smoke.body)
 rollback_preserved=false
 if [ "$rollback_status" = "422" ] && [ "$readback_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['session_notes']=='notes only' and len(d['overrides'])==1 and len(d['set_logs'])==1 and d['set_logs'][0]['actual_reps']==8" "$rollback_body" 2>/dev/null; then
   rollback_preserved=true
 fi
 
-clear_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
+clear_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/logs/$log_date" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"set_logs":[]}')
-clear_body=$(cat /tmp/smoke.body)
+clear_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$template_status" = "201" ] && [ "$create_status" = "201" ] && [ "$notes_preserved" = true ] && [ "$overrides_preserved" = true ] && [ "$rollback_preserved" = true ] && [ "$clear_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d['session_notes']=='notes only' and len(d['overrides'])==1 and len(d.get('set_logs',[]))==0" "$clear_body" 2>/dev/null; then
   ok "partial edits preserved detail; failed replacement rolled back; explicit [] cleared only set_logs"
 else
@@ -742,10 +747,10 @@ log_once_first=$(curl -s -w $'\n%{http_code}' -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $log_once_op" -d "$log_once_payload")
 log_once_replay=$(curl -s -w $'\n%{http_code}' -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $log_once_op" -d "$log_once_payload")
-log_once_changed_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+log_once_changed_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $log_once_op" \
   -d "${log_once_payload/\"actual_reps\":8/\"actual_reps\":9}")
-log_once_changed_body=$(cat /tmp/smoke.body)
+log_once_changed_body=$(cat $SMOKE_TMP/smoke.body)
 log_once_mismatch_status=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-log-other" -d "$log_once_payload")
 if [ "${log_once_first##*$'\n'}" = "201" ] && [ "${log_once_replay##*$'\n'}" = "201" ] \
@@ -761,15 +766,15 @@ fi
 step "12c. POST /api/v1/logs stores an exercise added during the workout and names the contract"
 added_op="smoke-log-added-v1"
 added_payload="{\"date\":\"2026-01-17\",\"type_id\":\"push\",\"subtype_id\":\"hypertrophy\",\"template_id\":\"$template_id\",\"set_logs\":[{\"exercise_id\":\"$exercise_id\",\"set_index\":1,\"actual_reps\":8,\"actual_weight\":135,\"completed\":true},{\"exercise_name\":\"  Smoke   Cable Fly \",\"exercise_category\":\"push\",\"exercise_modality\":\"strength\",\"set_index\":1,\"actual_reps\":12,\"actual_weight\":30,\"completed\":true},{\"exercise_name\":\"Smoke Cable Fly\",\"exercise_category\":\"push\",\"exercise_modality\":\"strength\",\"set_index\":2,\"actual_reps\":10,\"actual_weight\":35,\"completed\":true}],\"operation_key\":\"$added_op\"}"
-added_status=$(curl -s -D /tmp/smoke.headers -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+added_status=$(curl -s -D $SMOKE_TMP/smoke.headers -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $added_op" -d "$added_payload")
-added_contract=$(grep -i '^x-gympulse-contract:' /tmp/smoke.headers | tr -d '\r' | awk '{print $2}')
-added_read_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs/2026-01-17" "${auth[@]}")
-added_read_body=$(cat /tmp/smoke.body)
-added_nameless_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+added_contract=$(grep -i '^x-gympulse-contract:' $SMOKE_TMP/smoke.headers | tr -d '\r' | awk '{print $2}')
+added_read_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/logs/2026-01-17" "${auth[@]}")
+added_read_body=$(cat $SMOKE_TMP/smoke.body)
+added_nameless_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
   "${auth[@]}" -H "Content-Type: application/json" \
   -d "{\"date\":\"2026-01-18\",\"type_id\":\"push\",\"subtype_id\":\"hypertrophy\",\"template_id\":\"$template_id\",\"set_logs\":[{\"set_index\":1,\"actual_reps\":8,\"completed\":true}]}")
-added_nameless_body=$(cat /tmp/smoke.body)
+added_nameless_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$added_status" = "201" ] && [ "$added_read_status" = "200" ] && [ "$added_nameless_status" = "422" ] \
   && python3 -c "
 import json,sys
@@ -788,19 +793,19 @@ fi
 step "13. POST /api/v1/sport-activities is idempotent and preserves participation"
 sport_op="smoke-sport-v1"
 sport_payload="{\"date\":\"$session_date\",\"sport_id\":\"basketball\",\"sport_name\":\"Basketball\",\"duration_minutes\":60,\"notes\":\"Smoke pickup game\",\"operation_key\":\"$sport_op\"}"
-sport_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+sport_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $sport_op" \
   -d "$sport_payload")
-sport_body=$(cat /tmp/smoke.body)
+sport_body=$(cat $SMOKE_TMP/smoke.body)
 sport_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$sport_body" 2>/dev/null || true)
-sport_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+sport_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $sport_op" \
   -d "$sport_payload")
-sport_replay_body=$(cat /tmp/smoke.body)
-sport_list_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/sport-activities?from=$session_date&to=$session_date" "${auth[@]}")
-sport_list_body=$(cat /tmp/smoke.body)
-sport_part_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$session_date&to=$session_date" "${auth[@]}")
-sport_part_body=$(cat /tmp/smoke.body)
+sport_replay_body=$(cat $SMOKE_TMP/smoke.body)
+sport_list_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/sport-activities?from=$session_date&to=$session_date" "${auth[@]}")
+sport_list_body=$(cat $SMOKE_TMP/smoke.body)
+sport_part_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/participation?from=$session_date&to=$session_date" "${auth[@]}")
+sport_part_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$sport_status" = "201" ] && [ "$sport_replay_status" = "201" ] && [ "$sport_list_status" = "200" ] && [ "$sport_part_status" = "200" ] && [ -n "$sport_id" ] && \
   python3 -c "import json,sys; created,replay,listed,participation=sys.argv[1:]; c=json.loads(created); r=json.loads(replay); l=json.loads(listed); p=json.loads(participation); assert c['id']==r['id'] and len(l)==1 and l[0]['id']==c['id'] and any(x['date']==c['date'] and x['participated'] for x in p['participation'])" "$sport_body" "$sport_replay_body" "$sport_list_body" "$sport_part_body" 2>/dev/null; then
   ok "sport replay returned one activity and participation=true for its date"
@@ -813,16 +818,16 @@ step "13b. POST /api/v1/sport-activities imports a health workout once (201 then
 hk_uuid="SMOKE-HK-9B3C2E1A"
 hk_payload_a="{\"date\":\"$session_date\",\"sport_id\":\"running\",\"sport_name\":\"Running\",\"duration_minutes\":42,\"source\":\"apple_health\",\"external_id\":\"$hk_uuid\",\"distance_meters\":8120,\"energy_kcal\":512,\"operation_key\":\"smoke-hk-a\"}"
 hk_payload_b="{\"date\":\"$session_date\",\"sport_id\":\"running\",\"sport_name\":\"Running\",\"duration_minutes\":42,\"source\":\"apple_health\",\"external_id\":\"$hk_uuid\",\"distance_meters\":8120,\"energy_kcal\":512,\"operation_key\":\"smoke-hk-b\"}"
-hk_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+hk_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hk-a" -d "$hk_payload_a")
-hk_body=$(cat /tmp/smoke.body)
-hk_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+hk_body=$(cat $SMOKE_TMP/smoke.body)
+hk_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hk-b" -d "$hk_payload_b")
-hk_again_body=$(cat /tmp/smoke.body)
-hk_bad_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+hk_again_body=$(cat $SMOKE_TMP/smoke.body)
+hk_bad_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hk-c" \
   -d "{\"date\":\"$session_date\",\"sport_id\":\"tennis\",\"sport_name\":\"Tennis\",\"duration_minutes\":30,\"external_id\":\"$hk_uuid\",\"operation_key\":\"smoke-hk-c\"}")
-hk_bad_body=$(cat /tmp/smoke.body)
+hk_bad_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$hk_status" = "201" ] && [ "$hk_again_status" = "200" ] && [ "$hk_bad_status" = "422" ] && \
   python3 -c "import json,sys; a,b,bad,manual=[json.loads(x) for x in sys.argv[1:]]; assert a['id']==b['id'] and a['source']=='apple_health' and a['external_id']=='$hk_uuid' and a['distance_meters']==8120 and a['energy_kcal']==512 and 'avg_heart_rate_bpm' not in a; assert bad['code']=='VALIDATION_ERROR' and bad['details']['field']=='external_id'; assert manual['source']=='manual' and 'external_id' not in manual" "$hk_body" "$hk_again_body" "$hk_bad_body" "$sport_body" 2>/dev/null; then
   ok "imported workout created once, re-import returned 200 with the same id, manual rows report source=manual"
@@ -834,32 +839,32 @@ fi
 step "13c. PUT /api/v1/health-exports records a finished workout once (201, 201 replay, 200, 409, list)"
 if [ -n "${workout_id:-}" ]; then
   hx_uuid="SMOKE-HK-EXPORT-1"
-  hx_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
+  hx_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hx-a" \
     -d "{\"source\":\"apple_health\",\"external_id\":\"$hx_uuid\",\"operation_key\":\"smoke-hx-a\"}")
-  hx_body=$(cat /tmp/smoke.body)
+  hx_body=$(cat $SMOKE_TMP/smoke.body)
   # Verbatim retry: same operation key, same body, exported_at still omitted.
   # The server defaults exported_at to now, so this only replays 201 if the
   # idempotency hash is computed from the client-sent request.
   sleep 1
-  hx_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
+  hx_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hx-a" \
     -d "{\"source\":\"apple_health\",\"external_id\":\"$hx_uuid\",\"operation_key\":\"smoke-hx-a\"}")
-  hx_replay_body=$(cat /tmp/smoke.body)
-  hx_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
+  hx_replay_body=$(cat $SMOKE_TMP/smoke.body)
+  hx_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hx-b" \
     -d "{\"source\":\"apple_health\",\"external_id\":\"$hx_uuid\",\"operation_key\":\"smoke-hx-b\"}")
-  hx_again_body=$(cat /tmp/smoke.body)
-  hx_conflict_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
+  hx_again_body=$(cat $SMOKE_TMP/smoke.body)
+  hx_conflict_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/scheduled_workout/$workout_id" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hx-c" \
     -d "{\"source\":\"apple_health\",\"external_id\":\"SMOKE-HK-EXPORT-OTHER\",\"operation_key\":\"smoke-hx-c\"}")
-  hx_conflict_body=$(cat /tmp/smoke.body)
-  hx_missing_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/day_log/00000000-0000-0000-0000-00000000dead" \
+  hx_conflict_body=$(cat $SMOKE_TMP/smoke.body)
+  hx_missing_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API/api/v1/health-exports/day_log/00000000-0000-0000-0000-00000000dead" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-hx-d" \
     -d "{\"source\":\"apple_health\",\"external_id\":\"$hx_uuid\",\"operation_key\":\"smoke-hx-d\"}")
   hx_date=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['date'])" "$hx_body" 2>/dev/null || echo "$session_date")
-  hx_list_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/health-exports?from=$hx_date&to=$hx_date" "${auth[@]}")
-  hx_list_body=$(cat /tmp/smoke.body)
+  hx_list_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/health-exports?from=$hx_date&to=$hx_date" "${auth[@]}")
+  hx_list_body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$hx_status" = "201" ] && [ "$hx_replay_status" = "201" ] && [ "$hx_again_status" = "200" ] && [ "$hx_conflict_status" = "409" ] && [ "$hx_missing_status" = "404" ] && [ "$hx_list_status" = "200" ] && \
     python3 -c "import json,sys; a,r,b,c,l=[json.loads(x) for x in sys.argv[1:]]; assert a['id']==r['id']==b['id'] and a['external_id']=='$hx_uuid' and a['workout_id']=='$workout_id'; assert r['exported_at']==a['exported_at']; assert c['code']=='HEALTH_EXPORT_CONFLICT' and c['resource']['external_id']=='$hx_uuid'; assert any(e['id']==a['id'] for e in l['health_exports'])" "$hx_body" "$hx_replay_body" "$hx_again_body" "$hx_conflict_body" "$hx_list_body" 2>/dev/null; then
     ok "export recorded once, verbatim retry replayed 201, same identity under a new key returned 200, conflicted on a different identity, listed by date"
@@ -882,16 +887,16 @@ PY
 EOF
 sport_program_op="smoke-sport-program-v1"
 sport_program_payload="{\"name\":\"Smoke mixed week\",\"primary_goal\":\"strength\",\"roadmap\":{},\"operation_key\":\"$sport_program_op\",\"workouts\":[{\"name\":\"Smoke lift\",\"sequence_position\":1,\"exercises\":[{\"name\":\"Air Squat\",\"category\":\"legs\",\"modality\":\"strength\",\"exercise_order\":1,\"target_sets\":2,\"target_reps\":10}]},{\"kind\":\"sport\",\"name\":\"Smoke ride\",\"sequence_position\":2,\"sport\":{\"sport_id\":\"cycling\",\"sport_name\":\"Cycling\",\"target_duration_minutes\":90,\"target_distance_meters\":40000}}]}"
-sport_program_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs" \
+sport_program_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $sport_program_op" -d "$sport_program_payload")
-sport_program_body=$(cat /tmp/smoke.body)
+sport_program_body=$(cat $SMOKE_TMP/smoke.body)
 sport_program_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$sport_program_body" 2>/dev/null || true)
 sport_program_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$sport_program_body" 2>/dev/null || true)
 sport_unit_ok=$(python3 -c "import json,sys; w=json.loads(sys.argv[1])['workouts']; assert w[0]['kind']=='exercises' and 'sport' not in w[0]; assert w[1]['kind']=='sport' and w[1]['sport']['sport_id']=='cycling' and w[1]['sport']['target_distance_meters']==40000 and w[1]['exercises']==[]; print('yes')" "$sport_program_body" 2>/dev/null || echo no)
-sport_bad_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs" \
+sport_bad_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/programs" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-program-bad" \
   -d "{\"name\":\"Bad\",\"primary_goal\":\"strength\",\"roadmap\":{},\"operation_key\":\"smoke-sport-program-bad\",\"workouts\":[{\"kind\":\"sport\",\"name\":\"Spike\",\"sequence_position\":1,\"sport\":{\"sport_id\":\"volleyball\",\"sport_name\":\"Volleyball\",\"target_duration_minutes\":60,\"target_distance_meters\":5000}}]}")
-sport_bad_body=$(cat /tmp/smoke.body)
+sport_bad_body=$(cat $SMOKE_TMP/smoke.body)
 # The list carries full programs: the app's Plan screen reads `workouts` from it,
 # and a null there crashed the first hosted build.
 programs_list_ok=$(curl -s "$API/api/v1/programs" "${auth[@]}" | python3 -c "
@@ -908,10 +913,10 @@ else
 fi
 if [ "$sport_program_status" = "201" ] && [ "$sport_unit_ok" = "yes" ] && [ "$sport_bad_status" = "422" ] && [ -n "$sport_program_id" ]; then
   sport_materialize_op="smoke-sport-materialize-v1"
-  sm_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/schedule/materialize" \
+  sm_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/schedule/materialize" \
     "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $sport_materialize_op" \
     -d "{\"program_id\":\"$sport_program_id\",\"from\":\"$sport_week_from\",\"to\":\"$sport_week_to\",\"operation_key\":\"$sport_materialize_op\",\"expected_revision\":$sport_program_revision}")
-  sm_body=$(cat /tmp/smoke.body)
+  sm_body=$(cat $SMOKE_TMP/smoke.body)
   sport_session_id=$(python3 -c "import json,sys; rows=[w for w in json.loads(sys.argv[1])['scheduled_workouts'] if w['kind']=='sport']; assert rows and rows[0]['status']=='planned' and rows[0]['required_sets']==[] and rows[0]['sport']['sport_id']=='cycling' and 'sport_activity_id' not in rows[0]['sport']; print(rows[0]['id'])" "$sm_body" 2>/dev/null || true)
   sport_session_revision=$(python3 -c "import json,sys; print([w for w in json.loads(sys.argv[1])['scheduled_workouts'] if w['kind']=='sport'][0]['revision'])" "$sm_body" 2>/dev/null || true)
   if [ "$sm_status" != "201" ] || [ -z "$sport_session_id" ]; then
@@ -920,41 +925,41 @@ if [ "$sport_program_status" = "201" ] && [ "$sport_unit_ok" = "yes" ] && [ "$sp
     # The session date is in the future, so record it as performed today (performed date may differ).
     record_op="smoke-sport-record-v1"
     record_payload="{\"date\":\"$session_date\",\"sport_id\":\"cycling\",\"sport_name\":\"Cycling\",\"duration_minutes\":95,\"distance_meters\":42000,\"perceived_effort\":7,\"operation_key\":\"$record_op\",\"scheduled_workout_id\":\"$sport_session_id\"}"
-    record_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+    record_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $record_op" -d "$record_payload")
-    record_body=$(cat /tmp/smoke.body)
-    record_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+    record_body=$(cat $SMOKE_TMP/smoke.body)
+    record_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $record_op" -d "$record_payload")
-    record_replay_body=$(cat /tmp/smoke.body)
-    record_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
+    record_replay_body=$(cat $SMOKE_TMP/smoke.body)
+    record_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-record-v2" \
       -d "{\"date\":\"$session_date\",\"sport_id\":\"cycling\",\"sport_name\":\"Cycling\",\"duration_minutes\":60,\"operation_key\":\"smoke-sport-record-v2\",\"scheduled_workout_id\":\"$sport_session_id\"}")
-    record_again_body=$(cat /tmp/smoke.body)
-    sport_sched_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=$sport_week_from&to=$sport_week_to" "${auth[@]}")
-    sport_sched_body=$(cat /tmp/smoke.body)
-    sport_extra_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$sport_session_id/extra-sets" \
+    record_again_body=$(cat $SMOKE_TMP/smoke.body)
+    sport_sched_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/schedule?from=$sport_week_from&to=$sport_week_to" "${auth[@]}")
+    sport_sched_body=$(cat $SMOKE_TMP/smoke.body)
+    sport_extra_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/scheduled-workouts/$sport_session_id/extra-sets" \
       "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-extra" \
       -d "{\"operation_key\":\"smoke-sport-extra\",\"expected_revision\":$((sport_session_revision+1)),\"exercise_id\":null,\"exercise_name\":\"Push-Up\",\"exercise_category\":\"push\",\"exercise_modality\":\"strength\",\"set_index\":1,\"actual_reps\":10,\"completed\":true}")
-    sport_extra_body=$(cat /tmp/smoke.body)
+    sport_extra_body=$(cat $SMOKE_TMP/smoke.body)
     if [ "$record_status" = "201" ] && [ "$record_replay_status" = "201" ] && [ "$record_again_status" = "409" ] && [ "$sport_sched_status" = "200" ] && [ "$sport_extra_status" = "422" ] && \
       python3 -c "import json,sys; a,r,c,s,e=[json.loads(x) for x in sys.argv[1:]]; sid='$sport_session_id'; assert a['id']==r['id'] and a['scheduled_workout_id']==sid and a['distance_meters']==42000 and a['perceived_effort']==7; assert c['code']=='SPORT_SESSION_CONFLICT' and c['details']['status']=='completed' and c['resource']['id']==sid; row=[w for w in s['scheduled_workouts'] if w['id']==sid][0]; assert row['status']=='completed' and row['sport']['sport_activity_id']==a['id'] and row['sport']['performed_date']==a['date'] and row['required_sets']==[]; assert e['code']=='VALIDATION_ERROR' and e['details']['field']=='kind'" "$record_body" "$record_replay_body" "$record_again_body" "$sport_sched_body" "$sport_extra_body" 2>/dev/null; then
       ok "sport session planned, completed once by a linked activity, replayed, conflicted on a second record, and refused an extra set"
       # 13e. contract 1.3.0: unlink reopens the future session; linking the same activity back completes it again.
       record_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$record_body" 2>/dev/null || true)
       done_revision=$(python3 -c "import json,sys; print([w for w in json.loads(sys.argv[1])['scheduled_workouts'] if w['id']=='$sport_session_id'][0]['revision'])" "$sport_sched_body" 2>/dev/null || true)
-      unlink_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/unlink" \
+      unlink_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/unlink" \
         "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-unlink" \
         -d "{\"expected_revision\":$done_revision,\"operation_key\":\"smoke-sport-unlink\"}")
-      unlink_body=$(cat /tmp/smoke.body)
+      unlink_body=$(cat $SMOKE_TMP/smoke.body)
       reopened_revision=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['scheduled_workout']['revision'])" "$unlink_body" 2>/dev/null || echo 0)
-      unlink_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/unlink" \
+      unlink_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/unlink" \
         "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-unlink-2" \
         -d "{\"expected_revision\":$reopened_revision,\"operation_key\":\"smoke-sport-unlink-2\"}")
-      unlink_again_body=$(cat /tmp/smoke.body)
-      relink_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/link" \
+      unlink_again_body=$(cat $SMOKE_TMP/smoke.body)
+      relink_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/sport-activities/$record_id/link" \
         "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-sport-link" \
         -d "{\"scheduled_workout_id\":\"$sport_session_id\",\"expected_revision\":$reopened_revision,\"operation_key\":\"smoke-sport-link\"}")
-      relink_body=$(cat /tmp/smoke.body)
+      relink_body=$(cat $SMOKE_TMP/smoke.body)
       if [ "$unlink_status" = "200" ] && [ "$unlink_again_status" = "409" ] && [ "$relink_status" = "200" ] && \
         python3 -c "import json,sys; u,a,l=[json.loads(x) for x in sys.argv[1:]]; sid='$sport_session_id'; assert 'scheduled_workout_id' not in u['sport_activity'] and u['scheduled_workout']['status']=='planned' and u['scheduled_workout'].get('finalized_at') is None and 'sport_activity_id' not in u['scheduled_workout']['sport']; assert a['code']=='SPORT_SESSION_CONFLICT' and a['details']['reason']=='not_linked'; assert l['sport_activity']['scheduled_workout_id']==sid and l['scheduled_workout']['status']=='completed' and l['scheduled_workout']['sport']['sport_activity_id']==l['sport_activity']['id']" "$unlink_body" "$unlink_again_body" "$relink_body" 2>/dev/null; then
         ok "unlink reopened the session, a second unlink conflicted with not_linked, and link-existing completed it again"
@@ -973,18 +978,18 @@ fi
 step "13e2. Sport from Health: import 201, log with it 201 hides the import, re-import 200 is the log, taken 409, detach 200, delete 204 then 404"
 hs_day=$(python3 -c "from datetime import datetime,timezone,timedelta; print((datetime.now(timezone.utc).date()-timedelta(days=40)).isoformat())")
 hs_call() { # method path key body
-  curl -s -o /tmp/smoke.body -w "%{http_code}" -X "$1" "$API/api/v1/sport-activities$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" ${4:+-d "$4"}
+  curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X "$1" "$API/api/v1/sport-activities$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" ${4:+-d "$4"}
 }
 hs_import="{\"date\":\"$hs_day\",\"sport_id\":\"volleyball\",\"sport_name\":\"Volleyball\",\"duration_minutes\":92,\"source\":\"apple_health\",\"external_id\":\"smoke-hk-1\",\"operation_key\":\"hk:smoke-hk-1\"}"
 hs_sessions='[{"source":"apple_health","external_id":"smoke-hk-1"}]'
 hs_log() { echo "{\"date\":\"$hs_day\",\"sport_id\":\"volleyball\",\"sport_name\":\"Volleyball\",\"duration_minutes\":92,\"started_at\":\"${hs_day}T18:30:00Z\",\"health_sessions\":$hs_sessions,\"operation_key\":\"$1\"}"; }
-hs_import_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_import_body=$(cat /tmp/smoke.body)
-hs_log_status=$(hs_call POST "" "smoke-hs-1" "$(hs_log smoke-hs-1)"); hs_log_body=$(cat /tmp/smoke.body)
+hs_import_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_import_body=$(cat $SMOKE_TMP/smoke.body)
+hs_log_status=$(hs_call POST "" "smoke-hs-1" "$(hs_log smoke-hs-1)"); hs_log_body=$(cat $SMOKE_TMP/smoke.body)
 hs_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$hs_log_body" 2>/dev/null || true)
-hs_again_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_again_body=$(cat /tmp/smoke.body)
-hs_taken_status=$(hs_call POST "" "smoke-hs-2" "$(hs_log smoke-hs-2)"); hs_taken_body=$(cat /tmp/smoke.body)
-hs_list_status=$(hs_call GET "?from=$hs_day&to=$hs_day" "unused"); hs_list_body=$(cat /tmp/smoke.body)
-hs_detach_status=$(hs_call PUT "/$hs_id/health-sessions" "unused" '{"health_sessions":[]}'); hs_detach_body=$(cat /tmp/smoke.body)
+hs_again_status=$(hs_call POST "" "hk:smoke-hk-1" "$hs_import"); hs_again_body=$(cat $SMOKE_TMP/smoke.body)
+hs_taken_status=$(hs_call POST "" "smoke-hs-2" "$(hs_log smoke-hs-2)"); hs_taken_body=$(cat $SMOKE_TMP/smoke.body)
+hs_list_status=$(hs_call GET "?from=$hs_day&to=$hs_day" "unused"); hs_list_body=$(cat $SMOKE_TMP/smoke.body)
+hs_detach_status=$(hs_call PUT "/$hs_id/health-sessions" "unused" '{"health_sessions":[]}'); hs_detach_body=$(cat $SMOKE_TMP/smoke.body)
 hs_delete_status=$(hs_call DELETE "/$hs_id" "unused")
 hs_gone_status=$(hs_call DELETE "/$hs_id" "unused")
 if [ "$hs_import_status/$hs_log_status/$hs_again_status/$hs_taken_status/$hs_list_status/$hs_detach_status/$hs_delete_status/$hs_gone_status" = "201/201/200/409/200/200/204/404" ] && \
@@ -1000,44 +1005,44 @@ nu_yesterday=$(python3 -c "from datetime import datetime,timezone,timedelta; pri
 nu_before=$(python3 -c "from datetime import datetime,timezone,timedelta; print((datetime.now(timezone.utc).date()-timedelta(days=2)).isoformat())")
 nu_tomorrow=$(python3 -c "from datetime import datetime,timezone,timedelta; print((datetime.now(timezone.utc).date()+timedelta(days=1)).isoformat())")
 nu_today=$(python3 -c "from datetime import datetime,timezone; print(datetime.now(timezone.utc).date().isoformat())")
-nu_put() { curl -s -o /tmp/smoke.body -w "%{http_code}" -X PUT "$API$1" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $2" -d "$3"; }
+nu_put() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X PUT "$API$1" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $2" -d "$3"; }
 nt_status=$(nu_put "/api/v1/nutrition/target" "smoke-nt-a" "{\"protein_g\":150,\"energy_kcal\":2200,\"expected_revision\":0,\"operation_key\":\"smoke-nt-a\"}")
-nt_body=$(cat /tmp/smoke.body)
+nt_body=$(cat $SMOKE_TMP/smoke.body)
 nt_rev=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['revision'])" "$nt_body" 2>/dev/null || echo 0)
 nt_same_status=$(nu_put "/api/v1/nutrition/target" "smoke-nt-b" "{\"protein_g\":150,\"energy_kcal\":2200,\"expected_revision\":$nt_rev,\"operation_key\":\"smoke-nt-b\"}")
-nt_same_body=$(cat /tmp/smoke.body)
-nt_get_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/target" "${auth[@]}")
-nt_get_body=$(cat /tmp/smoke.body)
+nt_same_body=$(cat $SMOKE_TMP/smoke.body)
+nt_get_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/target" "${auth[@]}")
+nt_get_body=$(cat $SMOKE_TMP/smoke.body)
 nd_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-a" "{\"protein_g\":162.5,\"energy_kcal\":2150,\"expected_revision\":0,\"operation_key\":\"smoke-nd-a\"}")
-nd_body=$(cat /tmp/smoke.body)
+nd_body=$(cat $SMOKE_TMP/smoke.body)
 nd_replay_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-a" "{\"protein_g\":162.5,\"energy_kcal\":2150,\"expected_revision\":0,\"operation_key\":\"smoke-nd-a\"}")
-nd_replay_body=$(cat /tmp/smoke.body)
+nd_replay_body=$(cat $SMOKE_TMP/smoke.body)
 nd_stale_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-stale" "{\"protein_g\":1,\"expected_revision\":0,\"operation_key\":\"smoke-nd-stale\"}")
-nd_stale_body=$(cat /tmp/smoke.body)
+nd_stale_body=$(cat $SMOKE_TMP/smoke.body)
 nd_hk_over_manual_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-hk1" "{\"source\":\"apple_health\",\"protein_g\":99,\"operation_key\":\"smoke-nd-hk1\"}")
-nd_hk_over_manual_body=$(cat /tmp/smoke.body)
+nd_hk_over_manual_body=$(cat $SMOKE_TMP/smoke.body)
 nd_hk_status=$(nu_put "/api/v1/nutrition/days/$nu_before" "smoke-nd-hk2" "{\"source\":\"apple_health\",\"protein_g\":120,\"carbs_g\":200.5,\"operation_key\":\"smoke-nd-hk2\"}")
-nd_hk_body=$(cat /tmp/smoke.body)
+nd_hk_body=$(cat $SMOKE_TMP/smoke.body)
 nd_hk_replace_status=$(nu_put "/api/v1/nutrition/days/$nu_before" "smoke-nd-hk2b" "{\"source\":\"apple_health\",\"protein_g\":125,\"operation_key\":\"smoke-nd-hk2b\"}")
-nd_hk_replace_body=$(cat /tmp/smoke.body)
+nd_hk_replace_body=$(cat $SMOKE_TMP/smoke.body)
 nd_takeover_status=$(nu_put "/api/v1/nutrition/days/$nu_before" "smoke-nd-m2" "{\"protein_g\":130,\"expected_revision\":2,\"operation_key\":\"smoke-nd-m2\"}")
-nd_takeover_body=$(cat /tmp/smoke.body)
+nd_takeover_body=$(cat $SMOKE_TMP/smoke.body)
 nd_hk_again_status=$(nu_put "/api/v1/nutrition/days/$nu_before" "smoke-nd-hk3" "{\"source\":\"apple_health\",\"protein_g\":121,\"operation_key\":\"smoke-nd-hk3\"}")
-nd_hk_again_body=$(cat /tmp/smoke.body)
+nd_hk_again_body=$(cat $SMOKE_TMP/smoke.body)
 nd_clear_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-clear" "{\"expected_revision\":1,\"operation_key\":\"smoke-nd-clear\"}")
 nd_clear_replay_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-clear" "{\"expected_revision\":1,\"operation_key\":\"smoke-nd-clear\"}")
 nd_clear_none_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-clear2" "{\"expected_revision\":0,\"operation_key\":\"smoke-nd-clear2\"}")
 nd_gone_status=$(nu_put "/api/v1/nutrition/days/$nu_yesterday" "smoke-nd-gone" "{\"protein_g\":5,\"expected_revision\":1,\"operation_key\":\"smoke-nd-gone\"}")
-nd_gone_body=$(cat /tmp/smoke.body)
+nd_gone_body=$(cat $SMOKE_TMP/smoke.body)
 # An older target is inserted while the revision is checked against the current (today's) target.
 nt_old_status=$(nu_put "/api/v1/nutrition/target" "smoke-nt-old" "{\"effective_from\":\"$nu_before\",\"protein_g\":140,\"expected_revision\":1,\"operation_key\":\"smoke-nt-old\"}")
-nt_old_body=$(cat /tmp/smoke.body)
-nd_range_old_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_yesterday&to=$nu_yesterday" "${auth[@]}")
-nd_range_old_body=$(cat /tmp/smoke.body)
-nd_range_today_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_today&to=$nu_today" "${auth[@]}")
-nd_range_today_body=$(cat /tmp/smoke.body)
-nd_range_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_before&to=$nu_today" "${auth[@]}")
-nd_range_body=$(cat /tmp/smoke.body)
+nt_old_body=$(cat $SMOKE_TMP/smoke.body)
+nd_range_old_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_yesterday&to=$nu_yesterday" "${auth[@]}")
+nd_range_old_body=$(cat $SMOKE_TMP/smoke.body)
+nd_range_today_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_today&to=$nu_today" "${auth[@]}")
+nd_range_today_body=$(cat $SMOKE_TMP/smoke.body)
+nd_range_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/nutrition/days?from=$nu_before&to=$nu_today" "${auth[@]}")
+nd_range_body=$(cat $SMOKE_TMP/smoke.body)
 nd_future_status=$(nu_put "/api/v1/nutrition/days/$nu_tomorrow" "smoke-nd-future" "{\"protein_g\":1,\"expected_revision\":0,\"operation_key\":\"smoke-nd-future\"}")
 if [ "$nt_status" = "201" ] && [ "$nt_same_status" = "200" ] && [ "$nt_get_status" = "200" ] && \
    [ "$nd_status" = "201" ] && [ "$nd_replay_status" = "201" ] && [ "$nd_stale_status" = "409" ] && [ "$nd_hk_over_manual_status" = "200" ] && \
@@ -1071,49 +1076,49 @@ fi
 
 # ---------- 13g. food logging ----------
 step "13g. Food logging: private food 201 → barcode → entry 201 (replay) → day source foods → typed PUT 409 → Health ignored → update/stale → recents → delete → emptied day reads null"
-fl_put() { curl -s -o /tmp/smoke.body -w "%{http_code}" -X "$1" "$API$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" -d "$4"; }
-fl_get() { curl -s -o /tmp/smoke.body -w "%{http_code}" "$API$1" "${auth[@]}"; }
-fl_del() { curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API$1" "${auth[@]}" -H "Idempotency-Key: $2"; }
+fl_put() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X "$1" "$API$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" -d "$4"; }
+fl_get() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API$1" "${auth[@]}"; }
+fl_del() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API$1" "${auth[@]}" -H "Idempotency-Key: $2"; }
 fl_today=$(python3 -c "from datetime import datetime,timezone; print(datetime.now(timezone.utc).date().isoformat())")
 fl_food_status=$(fl_put POST "/api/v1/nutrition/foods" "smoke-uf-a" '{"name":"Smoke whey","brand":"Smoke","barcode":"096619123452","serving":{"label":"1 scoop","grams":30},"energy_kcal":120,"protein_g":24,"carbs_g":3,"fat_g":1.5,"operation_key":"smoke-uf-a"}')
-fl_food_body=$(cat /tmp/smoke.body)
+fl_food_body=$(cat $SMOKE_TMP/smoke.body)
 fl_food_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$fl_food_body" 2>/dev/null || echo none)
 fl_bad_code_status=$(fl_get "/api/v1/nutrition/foods/barcode/096619123456")
 fl_barcode_status=$(fl_get "/api/v1/nutrition/foods/barcode/0%2096619%2012345%202")
-fl_barcode_body=$(cat /tmp/smoke.body)
+fl_barcode_body=$(cat $SMOKE_TMP/smoke.body)
 fl_search_status=$(fl_get "/api/v1/nutrition/foods/search?q=smoke%20whey")
-fl_search_body=$(cat /tmp/smoke.body)
+fl_search_body=$(cat $SMOKE_TMP/smoke.body)
 fl_short_q_status=$(fl_get "/api/v1/nutrition/foods/search?q=s")
 fl_entry_status=$(fl_put POST "/api/v1/nutrition/days/$fl_today/entries" "smoke-fe-a" "{\"food\":{\"id\":\"$fl_food_id\"},\"serving\":{\"label\":\"1 scoop\",\"grams\":30},\"amount\":2,\"operation_key\":\"smoke-fe-a\"}")
-fl_entry_body=$(cat /tmp/smoke.body)
+fl_entry_body=$(cat $SMOKE_TMP/smoke.body)
 fl_entry_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['entry']['id'])" "$fl_entry_body" 2>/dev/null || echo none)
 fl_replay_status=$(fl_put POST "/api/v1/nutrition/days/$fl_today/entries" "smoke-fe-a" "{\"food\":{\"id\":\"$fl_food_id\"},\"serving\":{\"label\":\"1 scoop\",\"grams\":30},\"amount\":2,\"operation_key\":\"smoke-fe-a\"}")
-fl_replay_body=$(cat /tmp/smoke.body)
+fl_replay_body=$(cat $SMOKE_TMP/smoke.body)
 fl_mismatch_status=$(fl_put POST "/api/v1/nutrition/days/$fl_today/entries" "smoke-fe-a" "{\"food\":{\"id\":\"$fl_food_id\"},\"serving\":{\"label\":\"1 scoop\",\"grams\":30},\"amount\":3,\"operation_key\":\"smoke-fe-a\"}")
 fl_quick_status=$(fl_put POST "/api/v1/nutrition/days/$fl_today/entries" "smoke-fe-q" '{"quick_add":{"protein_g":10.5,"energy_kcal":50},"operation_key":"smoke-fe-q"}')
-fl_quick_body=$(cat /tmp/smoke.body)
+fl_quick_body=$(cat $SMOKE_TMP/smoke.body)
 fl_quick_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['entry']['id'])" "$fl_quick_body" 2>/dev/null || echo none)
 fl_typed_status=$(fl_put PUT "/api/v1/nutrition/days/$fl_today" "smoke-fe-typed" '{"protein_g":1,"expected_revision":2,"operation_key":"smoke-fe-typed"}')
-fl_typed_body=$(cat /tmp/smoke.body)
+fl_typed_body=$(cat $SMOKE_TMP/smoke.body)
 fl_health_status=$(fl_put PUT "/api/v1/nutrition/days/$fl_today" "smoke-fe-hk" '{"source":"apple_health","protein_g":99,"operation_key":"smoke-fe-hk"}')
-fl_health_body=$(cat /tmp/smoke.body)
+fl_health_body=$(cat $SMOKE_TMP/smoke.body)
 fl_update_status=$(fl_put PUT "/api/v1/nutrition/entries/$fl_entry_id" "smoke-fe-u" '{"serving":{"label":"1 scoop","grams":30},"amount":1,"expected_revision":1,"operation_key":"smoke-fe-u"}')
-fl_update_body=$(cat /tmp/smoke.body)
+fl_update_body=$(cat $SMOKE_TMP/smoke.body)
 fl_stale_status=$(fl_put PUT "/api/v1/nutrition/entries/$fl_entry_id" "smoke-fe-s" '{"serving":{"label":"1 scoop","grams":30},"amount":1,"expected_revision":1,"operation_key":"smoke-fe-s"}')
-fl_stale_body=$(cat /tmp/smoke.body)
+fl_stale_body=$(cat $SMOKE_TMP/smoke.body)
 fl_list_status=$(fl_get "/api/v1/nutrition/days/$fl_today/entries")
-fl_list_body=$(cat /tmp/smoke.body)
+fl_list_body=$(cat $SMOKE_TMP/smoke.body)
 fl_recent_status=$(fl_get "/api/v1/nutrition/foods/recent")
-fl_recent_body=$(cat /tmp/smoke.body)
+fl_recent_body=$(cat $SMOKE_TMP/smoke.body)
 fl_del_quick_status=$(fl_del "/api/v1/nutrition/entries/$fl_quick_id?expected_revision=1" "smoke-fe-dq")
-fl_del_quick_body=$(cat /tmp/smoke.body)
+fl_del_quick_body=$(cat $SMOKE_TMP/smoke.body)
 fl_del_status=$(fl_del "/api/v1/nutrition/entries/$fl_entry_id?expected_revision=2" "smoke-fe-d")
-fl_del_body=$(cat /tmp/smoke.body)
+fl_del_body=$(cat $SMOKE_TMP/smoke.body)
 fl_archive_status=$(fl_del "/api/v1/nutrition/foods/$fl_food_id?expected_revision=1" "smoke-uf-d")
 fl_after_archive_status=$(fl_get "/api/v1/nutrition/foods/barcode/096619123452")
 fl_unknown_food_status=$(fl_put PUT "/api/v1/nutrition/foods/00000000-0000-0000-0000-000000000000" "smoke-uf-x" '{"name":"x","serving":{"label":"1","grams":1},"energy_kcal":1,"protein_g":1,"carbs_g":1,"fat_g":1,"expected_revision":1,"operation_key":"smoke-uf-x"}')
 fl_after_delete_status=$(fl_get "/api/v1/nutrition/days/$fl_today/entries")
-fl_after_delete_body=$(cat /tmp/smoke.body)
+fl_after_delete_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$fl_food_status" = "201" ] && [ "$fl_bad_code_status" = "422" ] && [ "$fl_barcode_status" = "200" ] && [ "$fl_search_status" = "200" ] && [ "$fl_short_q_status" = "422" ] && \
    [ "$fl_entry_status" = "201" ] && [ "$fl_replay_status" = "201" ] && [ "$fl_mismatch_status" = "409" ] && [ "$fl_quick_status" = "201" ] && \
    [ "$fl_typed_status" = "409" ] && [ "$fl_health_status" = "200" ] && [ "$fl_update_status" = "200" ] && [ "$fl_stale_status" = "409" ] && \
@@ -1147,20 +1152,20 @@ fi
 
 # ---------- 13h. program generation (rules engine; no provider key in the smoke stack) ----------
 step "13h. GET /api/v1/program-generation reports the rules provider; POST builds a deterministic draft; variant differs; too constrained answers 422 avoid"
-pg_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/program-generation" "${auth[@]}")
-pg_body=$(cat /tmp/smoke.body)
-pg_post_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
+pg_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/program-generation" "${auth[@]}")
+pg_body=$(cat $SMOKE_TMP/smoke.body)
+pg_post_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"request":"no deadlifts","avoid":["hinge"]}')
-pg_post_body=$(cat /tmp/smoke.body)
-pg_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
+pg_post_body=$(cat $SMOKE_TMP/smoke.body)
+pg_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"request":"no deadlifts","avoid":["hinge"]}')
-pg_again_body=$(cat /tmp/smoke.body)
-pg_variant_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
+pg_again_body=$(cat $SMOKE_TMP/smoke.body)
+pg_variant_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"avoid":["hinge"],"variant":1}')
-pg_variant_body=$(cat /tmp/smoke.body)
-pg_bad_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
+pg_variant_body=$(cat $SMOKE_TMP/smoke.body)
+pg_bad_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/program-generation" \
   "${auth[@]}" -H "Content-Type: application/json" -d '{"focus":"sideways"}')
-pg_bad_body=$(cat /tmp/smoke.body)
+pg_bad_body=$(cat $SMOKE_TMP/smoke.body)
 pg_started=$(date +%s%N)
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   curl -s -o /dev/null -X POST "$API/api/v1/program-generation" "${auth[@]}" -H "Content-Type: application/json" -d '{}'
@@ -1185,20 +1190,20 @@ fi
 
 # ---------- 13i. deleting past workouts ----------
 step "13i. DELETE a past day log and a finished scheduled workout returns 204, then 404"
-log_delete_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/logs/$log_date" "${auth[@]}")
-log_gone_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs/$log_date" "${auth[@]}")
-log_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/logs/$log_date" "${auth[@]}")
+log_delete_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/logs/$log_date" "${auth[@]}")
+log_gone_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/logs/$log_date" "${auth[@]}")
+log_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/logs/$log_date" "${auth[@]}")
 workout_delete_status=skipped
 workout_again_status=skipped
 if [ -n "${workout_id:-}" ]; then
-  workout_delete_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/scheduled-workouts/$workout_id" "${auth[@]}")
-  workout_again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/scheduled-workouts/$workout_id" "${auth[@]}")
+  workout_delete_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/scheduled-workouts/$workout_id" "${auth[@]}")
+  workout_again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/scheduled-workouts/$workout_id" "${auth[@]}")
 fi
 if [ "$log_delete_status" = "204" ] && [ "$log_gone_status" = "404" ] && [ "$log_again_status" = "404" ] && \
   [ "$workout_delete_status" = "204" ] && [ "$workout_again_status" = "404" ]; then
   ok "past day log and finished scheduled workout deleted; repeats answer 404"
 else
-  bad "past workout deletion failed (log=$log_delete_status/$log_gone_status/$log_again_status workout=$workout_delete_status/$workout_again_status)" "$(cat /tmp/smoke.body | head -c 200)"
+  bad "past workout deletion failed (log=$log_delete_status/$log_gone_status/$log_again_status workout=$workout_delete_status/$workout_again_status)" "$(cat $SMOKE_TMP/smoke.body | head -c 200)"
 fi
 
 # ---------- 13i. mobility sessions (contract 1.4.0) ----------
@@ -1207,28 +1212,28 @@ mo_rest=$(python3 -c "from datetime import date,timedelta; print((date.today()-t
 mo_stats_before=$(curl -s "$API/api/v1/stats" "${auth[@]}")
 mo_part_before=$(curl -s "$API/api/v1/participation?from=$mo_rest&to=$session_date" "${auth[@]}")
 mo_payload="{\"date\":\"$mo_rest\",\"routine_id\":\"hips-and-hamstrings\",\"routine_name\":\" Hips and hamstrings \",\"context\":\"rest_day\",\"duration_seconds\":540,\"moves_completed\":7,\"moves_total\":8,\"content_version\":\"1\",\"operation_key\":\"smoke-mobility-a\"}"
-mo_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
+mo_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-mobility-a" -d "$mo_payload")
-mo_body=$(cat /tmp/smoke.body)
+mo_body=$(cat $SMOKE_TMP/smoke.body)
 mo_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$mo_body" 2>/dev/null || true)
-mo_replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
+mo_replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-mobility-a" -d "$mo_payload")
-mo_replay_body=$(cat /tmp/smoke.body)
-mo_conflict_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
+mo_replay_body=$(cat $SMOKE_TMP/smoke.body)
+mo_conflict_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-mobility-a" -d "${mo_payload/\"moves_completed\":7/\"moves_completed\":6}")
-mo_conflict_body=$(cat /tmp/smoke.body)
+mo_conflict_body=$(cat $SMOKE_TMP/smoke.body)
 mo_header_status=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: other-key" -d "$mo_payload")
-mo_moves_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
+mo_moves_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-mobility-b" \
   -d "$(echo "${mo_payload//smoke-mobility-a/smoke-mobility-b}" | sed 's/"moves_completed":7/"moves_completed":9/')")
-mo_moves_body=$(cat /tmp/smoke.body)
-mo_second_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
+mo_moves_body=$(cat $SMOKE_TMP/smoke.body)
+mo_second_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/mobility-sessions" \
   "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: smoke-mobility-c" \
   -d "{\"date\":\"$session_date\",\"routine_id\":\"desk-reset\",\"routine_name\":\"Desk reset\",\"context\":\"cooldown\",\"duration_seconds\":300,\"moves_completed\":5,\"moves_total\":5,\"content_version\":\"1\",\"operation_key\":\"smoke-mobility-c\"}")
-mo_second_body=$(cat /tmp/smoke.body)
-mo_list_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/mobility-sessions?from=$mo_rest&to=$session_date" "${auth[@]}")
-mo_list_body=$(cat /tmp/smoke.body)
+mo_second_body=$(cat $SMOKE_TMP/smoke.body)
+mo_list_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/mobility-sessions?from=$mo_rest&to=$session_date" "${auth[@]}")
+mo_list_body=$(cat $SMOKE_TMP/smoke.body)
 mo_get_status=$(curl -s -o /dev/null -w "%{http_code}" "$API/api/v1/mobility-sessions/$mo_id" "${auth[@]}")
 mo_stats_after=$(curl -s "$API/api/v1/stats" "${auth[@]}")
 mo_part_after=$(curl -s "$API/api/v1/participation?from=$mo_rest&to=$session_date" "${auth[@]}")
@@ -1254,31 +1259,31 @@ kk_stats_before=$(curl -s "$API/api/v1/stats" "${auth[@]}")
 kk_part_before=$(curl -s "$API/api/v1/participation?from=$nu_before&to=$nu_today" "${auth[@]}")
 kk_payload='{"completed_items":["morning-check","isometric-hold"],"morning_pain":3,"activity_pain":null,"sharp_pain":false,"limping":false,"expected_revision":0,"operation_key":"smoke-kk-a"}'
 kk_status=$(nu_put "/api/v1/knee-kit/days/$nu_yesterday" "smoke-kk-a" "$kk_payload")
-kk_body=$(cat /tmp/smoke.body)
+kk_body=$(cat $SMOKE_TMP/smoke.body)
 kk_replay_status=$(nu_put "/api/v1/knee-kit/days/$nu_yesterday" "smoke-kk-a" "$kk_payload")
-kk_replay_body=$(cat /tmp/smoke.body)
+kk_replay_body=$(cat $SMOKE_TMP/smoke.body)
 kk_idem_status=$(nu_put "/api/v1/knee-kit/days/$nu_yesterday" "smoke-kk-a" "${kk_payload/\"morning_pain\":3/\"morning_pain\":4}")
-kk_idem_body=$(cat /tmp/smoke.body)
+kk_idem_body=$(cat $SMOKE_TMP/smoke.body)
 kk_stale_status=$(nu_put "/api/v1/knee-kit/days/$nu_yesterday" "smoke-kk-stale" '{"completed_items":[],"expected_revision":0,"operation_key":"smoke-kk-stale"}')
-kk_stale_body=$(cat /tmp/smoke.body)
+kk_stale_body=$(cat $SMOKE_TMP/smoke.body)
 kk_replace_status=$(nu_put "/api/v1/knee-kit/days/$nu_yesterday" "smoke-kk-b" '{"completed_items":[],"expected_revision":1,"operation_key":"smoke-kk-b"}')
-kk_replace_body=$(cat /tmp/smoke.body)
+kk_replace_body=$(cat $SMOKE_TMP/smoke.body)
 kk_second_status=$(nu_put "/api/v1/knee-kit/days/$nu_before" "smoke-kk-c" '{"completed_items":["wall-sit"],"activity_pain":6,"sharp_pain":true,"limping":true,"expected_revision":0,"operation_key":"smoke-kk-c"}')
 kk_header_status=$(nu_put "/api/v1/knee-kit/days/$nu_today" "other-key" '{"completed_items":[],"expected_revision":0,"operation_key":"smoke-kk-d"}')
 kk_dup_status=$(nu_put "/api/v1/knee-kit/days/$nu_today" "smoke-kk-e" '{"completed_items":["wall-sit","wall-sit"],"expected_revision":0,"operation_key":"smoke-kk-e"}')
-kk_dup_body=$(cat /tmp/smoke.body)
+kk_dup_body=$(cat $SMOKE_TMP/smoke.body)
 kk_slug_status=$(nu_put "/api/v1/knee-kit/days/$nu_today" "smoke-kk-f" '{"completed_items":["Wall_Sit"],"expected_revision":0,"operation_key":"smoke-kk-f"}')
 kk_pain_status=$(nu_put "/api/v1/knee-kit/days/$nu_today" "smoke-kk-g" '{"completed_items":[],"morning_pain":11,"expected_revision":0,"operation_key":"smoke-kk-g"}')
-kk_pain_body=$(cat /tmp/smoke.body)
+kk_pain_body=$(cat $SMOKE_TMP/smoke.body)
 kk_missing_status=$(nu_put "/api/v1/knee-kit/days/$nu_today" "smoke-kk-h" '{"expected_revision":0,"operation_key":"smoke-kk-h"}')
 kk_future_status=$(nu_put "/api/v1/knee-kit/days/$nu_tomorrow" "smoke-kk-i" '{"completed_items":[],"expected_revision":0,"operation_key":"smoke-kk-i"}')
-kk_future_body=$(cat /tmp/smoke.body)
-kk_range_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/knee-kit/days?from=$nu_before&to=$nu_today" "${auth[@]}")
-kk_range_body=$(cat /tmp/smoke.body)
+kk_future_body=$(cat $SMOKE_TMP/smoke.body)
+kk_range_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/knee-kit/days?from=$nu_before&to=$nu_today" "${auth[@]}")
+kk_range_body=$(cat $SMOKE_TMP/smoke.body)
 kk_empty_body=$(curl -s "$API/api/v1/knee-kit/days?from=2020-01-01&to=2020-01-31" "${auth[@]}")
 kk_long_status=$(curl -s -o /dev/null -w "%{http_code}" "$API/api/v1/knee-kit/days?from=2024-01-01&to=2025-01-02" "${auth[@]}")
-kk_export_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/export" "${auth[@]}")
-kk_export_body=$(cat /tmp/smoke.body)
+kk_export_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/export" "${auth[@]}")
+kk_export_body=$(cat $SMOKE_TMP/smoke.body)
 kk_stats_after=$(curl -s "$API/api/v1/stats" "${auth[@]}")
 kk_part_after=$(curl -s "$API/api/v1/participation?from=$nu_before&to=$nu_today" "${auth[@]}")
 if [ "$kk_status" = "201" ] && [ "$kk_replay_status" = "201" ] && [ "$kk_idem_status" = "409" ] && [ "$kk_stale_status" = "409" ] && \
@@ -1301,39 +1306,39 @@ assert [day['date'] for day in g['days']]==[before,yesterday] and g['days'][0]['
 assert e=={'days':[]}, 'empty range'
 k=x['knee_kit_days']
 assert x['schema_version']==1 and [day['date'] for day in k]==[before,yesterday] and k[0]['activity_pain']==6 and k[0]['sharp_pain'] is True and k[1]['completed_items']==[], 'export'
-" "$kk_body" "$kk_replay_body" "$kk_idem_body" "$kk_stale_body" "$kk_replace_body" "$kk_dup_body" "$kk_pain_body" "$kk_future_body" "$kk_range_body" "$kk_empty_body" "$kk_export_body" "$nu_before" "$nu_yesterday" 2>/tmp/smoke.kk.err; then
+" "$kk_body" "$kk_replay_body" "$kk_idem_body" "$kk_stale_body" "$kk_replace_body" "$kk_dup_body" "$kk_pain_body" "$kk_future_body" "$kk_range_body" "$kk_empty_body" "$kk_export_body" "$nu_before" "$nu_yesterday" 2>$SMOKE_TMP/smoke.kk.err; then
   ok "knee kit day created, replayed, conflicted on a changed payload and a stale revision, fully replaced to an empty day, validated, listed oldest first, exported, and left stats and participation unchanged"
 else
-  bad "knee kit acceptance failed (create=$kk_status replay=$kk_replay_status idem=$kk_idem_status stale=$kk_stale_status replace=$kk_replace_status second=$kk_second_status header=$kk_header_status dup=$kk_dup_status slug=$kk_slug_status pain=$kk_pain_status missing=$kk_missing_status future=$kk_future_status range=$kk_range_status long=$kk_long_status export=$kk_export_status stats_same=$([ "$kk_stats_before" = "$kk_stats_after" ] && echo y || echo n) part_same=$([ "$kk_part_before" = "$kk_part_after" ] && echo y || echo n))" "$(tail -n 1 /tmp/smoke.kk.err 2>/dev/null | head -c 300) $(echo "$kk_range_body" | head -c 300)"
+  bad "knee kit acceptance failed (create=$kk_status replay=$kk_replay_status idem=$kk_idem_status stale=$kk_stale_status replace=$kk_replace_status second=$kk_second_status header=$kk_header_status dup=$kk_dup_status slug=$kk_slug_status pain=$kk_pain_status missing=$kk_missing_status future=$kk_future_status range=$kk_range_status long=$kk_long_status export=$kk_export_status stats_same=$([ "$kk_stats_before" = "$kk_stats_after" ] && echo y || echo n) part_same=$([ "$kk_part_before" = "$kk_part_after" ] && echo y || echo n))" "$(tail -n 1 $SMOKE_TMP/smoke.kk.err 2>/dev/null | head -c 300) $(echo "$kk_range_body" | head -c 300)"
 fi
 
 # ---------- 14. account deletion (LAST: wipes the smoke user) ----------
 step "13j. Import: GET week lists logs; preview a Hevy CSV → commit 201 → replay 200 → week shows import_id → re-import adds nothing → delete 204/404"
-import_csv=/tmp/smoke-import.csv
+import_csv=$SMOKE_TMP/smoke-import.csv
 printf '%s\n' '"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_lbs","reps","distance_miles","duration_seconds","rpe"' \
   '"Smoke Push","3 Mar 2025, 18:00","3 Mar 2025, 18:45","","Bench Press (Barbell)",,"",0,"warmup",95,10,,,' \
   '"Smoke Push","3 Mar 2025, 18:00","3 Mar 2025, 18:45","","Bench Press (Barbell)",,"",1,"normal",135,5,,,' \
   '"Smoke Push","3 Mar 2025, 18:00","3 Mar 2025, 18:45","","Smoke Custom Raise",,"",0,"normal",20,12,,,' > "$import_csv"
-preview_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv")
-preview_body=$(cat /tmp/smoke.body)
+preview_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv")
+preview_body=$(cat $SMOKE_TMP/smoke.body)
 import_key="smoke-import-v1"
-commit_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports" "${auth[@]}" -H "Idempotency-Key: $import_key" \
+commit_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports" "${auth[@]}" -H "Idempotency-Key: $import_key" \
   -F "file=@$import_csv;type=text/csv" -F "unmatched=keep" -F "operation_key=$import_key")
-commit_body=$(cat /tmp/smoke.body)
+commit_body=$(cat $SMOKE_TMP/smoke.body)
 import_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$commit_body" 2>/dev/null || true)
-replay_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports" "${auth[@]}" -H "Idempotency-Key: $import_key" \
+replay_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports" "${auth[@]}" -H "Idempotency-Key: $import_key" \
   -F "file=@$import_csv;type=text/csv" -F "unmatched=keep" -F "operation_key=$import_key")
-replay_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$(cat /tmp/smoke.body)" 2>/dev/null || true)
-week_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs?week=2025-03-03" "${auth[@]}")
+replay_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$(cat $SMOKE_TMP/smoke.body)" 2>/dev/null || true)
+week_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/logs?week=2025-03-03" "${auth[@]}")
 week_ok=false
-if [ "$week_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert [(l['date'], l['import_id']) for l in d]==[('2025-03-03', sys.argv[2])]" "$(cat /tmp/smoke.body)" "$import_id" 2>/dev/null; then
+if [ "$week_status" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert [(l['date'], l['import_id']) for l in d]==[('2025-03-03', sys.argv[2])]" "$(cat $SMOKE_TMP/smoke.body)" "$import_id" 2>/dev/null; then
   week_ok=true
 fi
-day_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs/2025-03-03" "${auth[@]}")
-day_body=$(cat /tmp/smoke.body)
-again_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv")
-again_body=$(cat /tmp/smoke.body)
-bad_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv;filename=x.csv" -F "file=@$import_csv")
+day_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/logs/2025-03-03" "${auth[@]}")
+day_body=$(cat $SMOKE_TMP/smoke.body)
+again_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv")
+again_body=$(cat $SMOKE_TMP/smoke.body)
+bad_status=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X POST "$API/api/v1/imports/preview" "${auth[@]}" -F "file=@$import_csv;type=text/csv;filename=x.csv" -F "file=@$import_csv")
 delete_status=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$API/api/v1/imports/$import_id" "${auth[@]}")
 redelete_status=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$API/api/v1/imports/$import_id" "${auth[@]}")
 gone_status=$(curl -s -o /dev/null -w "%{http_code}" "$API/api/v1/logs/2025-03-03" "${auth[@]}")
@@ -1354,64 +1359,64 @@ fi
 
 # ---------- 13k. saved meals (contract 1.8.0) ----------
 step "13k. Saved meals and day headings: own food → meal 201 → duplicate name 422 → list → log 201 (replay) → override log → bad item 422 → move entry → edit 200 → stale 409 → delete 204 → day keeps its entries"
-sm_put() { curl -s -o /tmp/smoke.body -w "%{http_code}" -X "$1" "$API$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" -d "$4"; }
-sm_get() { curl -s -o /tmp/smoke.body -w "%{http_code}" "$API$1" "${auth[@]}"; }
-sm_del() { curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API$1" "${auth[@]}" -H "Idempotency-Key: $2"; }
+sm_put() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X "$1" "$API$2" "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $3" -d "$4"; }
+sm_get() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API$1" "${auth[@]}"; }
+sm_del() { curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API$1" "${auth[@]}" -H "Idempotency-Key: $2"; }
 sm_today=$(python3 -c "from datetime import datetime,timezone; print(datetime.now(timezone.utc).date().isoformat())")
 sm_food_status=$(sm_put POST "/api/v1/nutrition/foods" "smoke-sm-food" '{"name":"Smoke oats","serving":{"label":"1 cup","grams":80},"energy_kcal":300,"protein_g":10,"carbs_g":54,"fat_g":5,"operation_key":"smoke-sm-food"}')
-sm_food_id=$(python3 -c "import json; print(json.load(open('/tmp/smoke.body'))['id'])" 2>/dev/null || echo none)
+sm_food_id=$(python3 -c "import json; print(json.load(open('$SMOKE_TMP/smoke.body'))['id'])" 2>/dev/null || echo none)
 sm_item_cup="{\"food\":{\"id\":\"$sm_food_id\"},\"serving\":{\"label\":\"1 cup\",\"grams\":80},\"amount\":1}"
 sm_item_100="{\"food\":{\"id\":\"$sm_food_id\"},\"serving\":{\"label\":\"100 g\",\"grams\":100},\"amount\":0.5}"
 sm_create_body_in="{\"name\":\"Smoke breakfast\",\"section\":\"breakfast\",\"items\":[$sm_item_cup,$sm_item_100],\"operation_key\":\"smoke-sm-a\"}"
 sm_create_status=$(sm_put POST "/api/v1/nutrition/meals" "smoke-sm-a" "$sm_create_body_in")
-sm_create_body=$(cat /tmp/smoke.body)
+sm_create_body=$(cat $SMOKE_TMP/smoke.body)
 sm_meal_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['id'])" "$sm_create_body" 2>/dev/null || echo none)
 sm_create_replay_status=$(sm_put POST "/api/v1/nutrition/meals" "smoke-sm-a" "$sm_create_body_in")
-sm_create_replay_body=$(cat /tmp/smoke.body)
+sm_create_replay_body=$(cat $SMOKE_TMP/smoke.body)
 sm_dup_status=$(sm_put POST "/api/v1/nutrition/meals" "smoke-sm-dup" "{\"name\":\"SMOKE BREAKFAST\",\"items\":[$sm_item_cup],\"operation_key\":\"smoke-sm-dup\"}")
-sm_dup_body=$(cat /tmp/smoke.body)
+sm_dup_body=$(cat $SMOKE_TMP/smoke.body)
 sm_empty_status=$(sm_put POST "/api/v1/nutrition/meals" "smoke-sm-empty" '{"name":"Empty","items":[],"operation_key":"smoke-sm-empty"}')
 sm_list_status=$(sm_get "/api/v1/nutrition/meals")
-sm_list_body=$(cat /tmp/smoke.body)
+sm_list_body=$(cat $SMOKE_TMP/smoke.body)
 sm_log_in="{\"meal\":{\"id\":\"$sm_meal_id\"},\"operation_key\":\"smoke-sm-log\"}"
 sm_log_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log" "$sm_log_in")
-sm_log_body=$(cat /tmp/smoke.body)
+sm_log_body=$(cat $SMOKE_TMP/smoke.body)
 sm_log_replay_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log" "$sm_log_in")
-sm_log_replay_body=$(cat /tmp/smoke.body)
+sm_log_replay_body=$(cat $SMOKE_TMP/smoke.body)
 sm_override_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log2" "{\"meal\":{\"id\":\"$sm_meal_id\"},\"items\":[{\"food\":{\"id\":\"$sm_food_id\"},\"serving\":{\"label\":\"1 cup\",\"grams\":80},\"amount\":2}],\"section\":\"snacks\",\"operation_key\":\"smoke-sm-log2\"}")
-sm_override_body=$(cat /tmp/smoke.body)
+sm_override_body=$(cat $SMOKE_TMP/smoke.body)
 sm_bad_item_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log3" "{\"meal\":{\"id\":\"$sm_meal_id\"},\"items\":[$sm_item_cup,{\"food\":{\"id\":\"00000000-0000-0000-0000-000000000000\"},\"serving\":{\"label\":\"1 cup\",\"grams\":80},\"amount\":1},{\"food\":{\"id\":\"11111111-1111-4111-8111-111111111111\"},\"serving\":{\"label\":\"1 cup\",\"grams\":80},\"amount\":1}],\"operation_key\":\"smoke-sm-log3\"}")
-sm_bad_item_body=$(cat /tmp/smoke.body)
+sm_bad_item_body=$(cat $SMOKE_TMP/smoke.body)
 sm_unknown_item_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log4" "{\"meal\":{\"id\":\"$sm_meal_id\"},\"items\":[$sm_item_cup,{\"food\":{\"id\":\"11111111-1111-4111-8111-111111111111\"},\"serving\":{\"label\":\"1 cup\",\"grams\":80},\"amount\":1}],\"operation_key\":\"smoke-sm-log4\"}")
-sm_unknown_item_body=$(cat /tmp/smoke.body)
+sm_unknown_item_body=$(cat $SMOKE_TMP/smoke.body)
 sm_future_status=$(sm_put POST "/api/v1/nutrition/days/2999-01-01/meal-logs" "smoke-sm-log5" "{\"meal\":{\"id\":\"$sm_meal_id\"},\"operation_key\":\"smoke-sm-log5\"}")
 sm_day_status=$(sm_get "/api/v1/nutrition/days/$sm_today/entries")
-sm_day_body=$(cat /tmp/smoke.body)
+sm_day_body=$(cat $SMOKE_TMP/smoke.body)
 sm_move_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['entries'][0]['id'])" "$sm_log_body" 2>/dev/null || echo none)
 sm_move_status=$(sm_put PUT "/api/v1/nutrition/entries/$sm_move_id/section" "smoke-sm-mv" '{"section":"lunch","expected_revision":1,"operation_key":"smoke-sm-mv"}')
-sm_move_body=$(cat /tmp/smoke.body)
+sm_move_body=$(cat $SMOKE_TMP/smoke.body)
 sm_move_stale_status=$(sm_put PUT "/api/v1/nutrition/entries/$sm_move_id/section" "smoke-sm-mv2" '{"section":"dinner","expected_revision":1,"operation_key":"smoke-sm-mv2"}')
 sm_move_bad_status=$(sm_put PUT "/api/v1/nutrition/entries/$sm_move_id/section" "smoke-sm-mv3" '{"section":"brunch","expected_revision":2,"operation_key":"smoke-sm-mv3"}')
-sm_move_bad_body=$(cat /tmp/smoke.body)
+sm_move_bad_body=$(cat $SMOKE_TMP/smoke.body)
 sm_clear_status=$(sm_put PUT "/api/v1/nutrition/entries/$sm_move_id/section" "smoke-sm-mv4" '{"section":null,"expected_revision":2,"operation_key":"smoke-sm-mv4"}')
-sm_clear_body=$(cat /tmp/smoke.body)
+sm_clear_body=$(cat $SMOKE_TMP/smoke.body)
 sm_entry_section_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/entries" "smoke-sm-e" '{"quick_add":{"protein_g":5},"section":"dinner","operation_key":"smoke-sm-e"}')
-sm_entry_section_body=$(cat /tmp/smoke.body)
+sm_entry_section_body=$(cat $SMOKE_TMP/smoke.body)
 sm_entry_section_id=$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['entry']['id'])" "$sm_entry_section_body" 2>/dev/null || echo none)
 sm_entry_bad_section_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/entries" "smoke-sm-e2" '{"quick_add":{"protein_g":5},"section":"Dinner","operation_key":"smoke-sm-e2"}')
 sm_entry_section_del_status=$(sm_del "/api/v1/nutrition/entries/$sm_entry_section_id?expected_revision=1" "smoke-sm-ed")
 sm_update_status=$(sm_put PUT "/api/v1/nutrition/meals/$sm_meal_id" "smoke-sm-u" "{\"name\":\"Smoke brunch\",\"items\":[$sm_item_100],\"expected_revision\":1,\"operation_key\":\"smoke-sm-u\"}")
-sm_update_body=$(cat /tmp/smoke.body)
+sm_update_body=$(cat $SMOKE_TMP/smoke.body)
 sm_stale_status=$(sm_put PUT "/api/v1/nutrition/meals/$sm_meal_id" "smoke-sm-s" "{\"name\":\"Smoke stale\",\"items\":[$sm_item_100],\"expected_revision\":1,\"operation_key\":\"smoke-sm-s\"}")
-sm_stale_body=$(cat /tmp/smoke.body)
+sm_stale_body=$(cat $SMOKE_TMP/smoke.body)
 sm_delete_status=$(sm_del "/api/v1/nutrition/meals/$sm_meal_id?expected_revision=2" "smoke-sm-d")
 sm_gone_status=$(sm_put POST "/api/v1/nutrition/days/$sm_today/meal-logs" "smoke-sm-log6" "{\"meal\":{\"id\":\"$sm_meal_id\"},\"operation_key\":\"smoke-sm-log6\"}")
 sm_after_status=$(sm_get "/api/v1/nutrition/days/$sm_today/entries")
-sm_after_body=$(cat /tmp/smoke.body)
+sm_after_body=$(cat $SMOKE_TMP/smoke.body)
 sm_after_list_status=$(sm_get "/api/v1/nutrition/meals")
-sm_after_list_body=$(cat /tmp/smoke.body)
+sm_after_list_body=$(cat $SMOKE_TMP/smoke.body)
 sm_export_status=$(sm_get "/api/v1/export")
-sm_export_body=$(cat /tmp/smoke.body)
+sm_export_body=$(cat $SMOKE_TMP/smoke.body)
 if [ "$sm_food_status" = "201" ] && [ "$sm_create_status" = "201" ] && [ "$sm_create_replay_status" = "201" ] && [ "$sm_dup_status" = "422" ] && [ "$sm_empty_status" = "422" ] && \
    [ "$sm_list_status" = "200" ] && [ "$sm_log_status" = "201" ] && [ "$sm_log_replay_status" = "201" ] && [ "$sm_override_status" = "201" ] && \
    [ "$sm_bad_item_status" = "422" ] && [ "$sm_unknown_item_status" = "422" ] && [ "$sm_future_status" = "422" ] && [ "$sm_day_status" = "200" ] && \
@@ -1894,18 +1899,18 @@ case "$cross_out" in
 esac
 
 step "14. DELETE /api/v1/account returns 204 and clears the user's data"
-resp=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/account" "${auth[@]}")
+resp=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" -X DELETE "$API/api/v1/account" "${auth[@]}")
 if [ "$resp" = "204" ]; then
   # After deletion the user's templates must be gone (empty list or null).
-  resp2=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/templates" "${auth[@]}")
-  body=$(cat /tmp/smoke.body)
+  resp2=$(curl -s -o $SMOKE_TMP/smoke.body -w "%{http_code}" "$API/api/v1/templates" "${auth[@]}")
+  body=$(cat $SMOKE_TMP/smoke.body)
   if [ "$resp2" = "200" ] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d in (None, [])" "$body" 2>/dev/null; then
     ok "account deleted; templates now empty (this also cleans up smoke data)"
   else
     bad "post-delete templates expected empty, got $resp2" "$(echo "$body" | head -c 200)"
   fi
 else
-  bad "DELETE /account expected 204, got $resp" "$(cat /tmp/smoke.body | head -c 200)"
+  bad "DELETE /account expected 204, got $resp" "$(cat $SMOKE_TMP/smoke.body | head -c 200)"
 fi
 
 # ---------- summary ----------
