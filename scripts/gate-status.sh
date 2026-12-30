@@ -28,7 +28,7 @@ command -v gh >/dev/null 2>&1 || {
   echo "gate-status: no gate record for ${commit:0:12}. Run ./scripts/gate.sh on that commit."
   exit 1
 }
-grep -q '"matches_commit": true' "$record" || {
+grep -q '^  "matches_commit": true,$' "$record" || {
   echo "gate-status: the record for ${commit:0:12} was made with uncommitted changes."
   exit 1
 }
@@ -38,7 +38,9 @@ slug="$(git remote get-url origin | sed -E 's#(git@|https://)github\.com[:/]##; 
 
 total="$(grep -c '{"name": .*"result": ' "$record")"
 passed="$(grep -c '{"name": .*"result": "passed"' "$record")"
-if grep -q '"result": "passed",' "$record"; then
+# The whole-run result is the one line indented by two spaces; each step has
+# a "result" of its own, further in.
+if grep -q '^  "result": "passed",$' "$record"; then
   state="success"
   description="$passed of $total ci steps passed on the developer's Mac"
 else

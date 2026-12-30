@@ -34,7 +34,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 
   record="$records_dir/$local_sha.json"
-  if [ -f "$record" ] && grep -q '"matches_commit": true' "$record" && grep -q '"result": "passed",' "$record"; then
+  # The whole-run result is the one line indented by two spaces. Each step
+  # has a "result" of its own, further in, which must not count here.
+  if [ -f "$record" ] && grep -q '^  "matches_commit": true,$' "$record" && grep -q '^  "result": "passed",$' "$record"; then
     # The commit reaches GitHub only after this hook returns, so post the
     # status a little later, without holding up the push.
     (

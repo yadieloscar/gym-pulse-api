@@ -84,6 +84,8 @@ green `ci` job.
 - **FR-006** `scripts/hooks/pre-push` refuses a branch push without a passing, clean record for the
   head commit, except when the pushed commits change only `*.md` files. `scripts/install-hooks.sh`
   turns it on with `core.hooksPath`; a branch without `scripts/hooks` has no hook.
+- **FR-021** The hook and the status script read the run's own result line, never a step's. A failed
+  run is refused and posted as a failure however many of its steps passed.
 - **FR-017** `scripts/gate-status.sh [commit]` posts the record as the commit status `local-gate`.
   The gate calls it; the hook calls it again in the background after the push, because GitHub
   rejects a status for a commit it does not have yet. A record with uncommitted changes is never

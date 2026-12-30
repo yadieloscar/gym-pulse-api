@@ -296,7 +296,7 @@ step_smoke_boot() {
   done
   [ "$code" = "200" ] || {
     echo "The API did not become healthy on port $SMOKE_API_PORT."
-    smoke_compose logs migrate api
+    smoke_compose logs --tail 40 db migrate api
     return 1
   }
   echo "API healthy on port $SMOKE_API_PORT, database on port $SMOKE_DB_PORT"

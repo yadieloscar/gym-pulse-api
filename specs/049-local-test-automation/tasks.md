@@ -14,3 +14,4 @@
 - [x] T007 Slice 3: `container-scan` and `smoke` jobs in the gate; shared Compose file; per-run smoke temp files (FR-007, FR-019, FR-020)
 - [ ] T008 Slice 5: weekday sweep and flake flag
 - [ ] T009 Slice 6: nightly run
+- [x] T010 Fix: the hook and the status read the whole-run result only; a failed run with passing steps was let through and posted as success (found 2026-12-30 on this branch's first committed run)
