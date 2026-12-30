@@ -55,6 +55,7 @@ func New(
 
 	// Global middleware.
 	r.Use(middleware.RequestIDMiddleware)
+	r.Use(middleware.ContractVersionMiddleware)
 	r.Use(middleware.LoggingMiddleware(logger))
 	// HSTS only where TLS is guaranteed; a local HTTP API must stay reachable.
 	r.Use(middleware.SecurityHeaders(cfg.IsReleaseEnvironment()))

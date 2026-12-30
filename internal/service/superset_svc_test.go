@@ -154,7 +154,7 @@ func TestLogServiceSupersetGroups(t *testing.T) {
 		return model.CreateDayLogRequest{Date: "2024-01-15", TypeID: "push", SubtypeID: "hypertrophy", SetLogs: sets}
 	}
 	done := func(exercise uuid.UUID, index int, group *int) model.CreateSetLogRequest {
-		return model.CreateSetLogRequest{ExerciseID: exercise, SetIndex: index, ActualReps: intPtr(8), Completed: true, SupersetGroup: group}
+		return model.CreateSetLogRequest{ExerciseID: &exercise, SetIndex: index, ActualReps: intPtr(8), Completed: true, SupersetGroup: group}
 	}
 
 	if _, err := svc.Create(ctx, userID, request(done(first, 1, intPtr(1)), done(second, 1, intPtr(1)), done(first, 2, intPtr(1)))); err != nil {

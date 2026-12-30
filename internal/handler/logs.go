@@ -73,7 +73,7 @@ func (h *LogHandler) GetByDate(w http.ResponseWriter, r *http.Request) {
 
 // Create godoc
 // @Summary     Create a day log
-// @Description Logs a workout session for the given date. Only one log per date is allowed.
+// @Description Logs a workout session for the given date. Only one log per date is allowed. A set names a saved-workout exercise by exercise_id, or an exercise added during the workout by exercise_name, exercise_category, and exercise_modality.
 // @Tags        logs
 // @Accept      json
 // @Produce     json

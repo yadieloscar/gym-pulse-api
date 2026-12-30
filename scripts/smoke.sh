@@ -19,6 +19,8 @@
 #  12. a wrong link is repaired by unlink and link-existing (contract 1.3.0)
 #  13. nutrition target and days: save, replay, conflicts, Health precedence, clear, ranges
 #  14. mobility sessions replay, conflict, delete, and never move stats or participation (contract 1.4.0)
+#  18. an off-plan log stores an exercise added during the workout, and every response
+#      names the contract version (contract 1.30.0)
 #  17. a log takes an Apple Health session, stands for its import, and is deleted (contract 1.26.0)
 #  16. a second user gets 404 or a refusal on the first user's resources, which stay
 #      unchanged (needs OTHER_USER_ID seeded in auth.users)
@@ -753,6 +755,33 @@ if [ "${log_once_first##*$'\n'}" = "201" ] && [ "${log_once_replay##*$'\n'}" = "
   ok "keyed create replayed the same log; changed payload 409; mismatched key 422"
 else
   bad "keyed day-log acceptance failed (first=${log_once_first##*$'\n'} replay=${log_once_replay##*$'\n'} changed=$log_once_changed_status mismatch=$log_once_mismatch_status)" "$(echo "$log_once_changed_body" | head -c 280)"
+fi
+
+# ---------- 12c. exercises added during an off-plan workout (contract 1.30.0) ----------
+step "12c. POST /api/v1/logs stores an exercise added during the workout and names the contract"
+added_op="smoke-log-added-v1"
+added_payload="{\"date\":\"2026-01-17\",\"type_id\":\"push\",\"subtype_id\":\"hypertrophy\",\"template_id\":\"$template_id\",\"set_logs\":[{\"exercise_id\":\"$exercise_id\",\"set_index\":1,\"actual_reps\":8,\"actual_weight\":135,\"completed\":true},{\"exercise_name\":\"  Smoke   Cable Fly \",\"exercise_category\":\"push\",\"exercise_modality\":\"strength\",\"set_index\":1,\"actual_reps\":12,\"actual_weight\":30,\"completed\":true},{\"exercise_name\":\"Smoke Cable Fly\",\"exercise_category\":\"push\",\"exercise_modality\":\"strength\",\"set_index\":2,\"actual_reps\":10,\"actual_weight\":35,\"completed\":true}],\"operation_key\":\"$added_op\"}"
+added_status=$(curl -s -D /tmp/smoke.headers -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+  "${auth[@]}" -H "Content-Type: application/json" -H "Idempotency-Key: $added_op" -d "$added_payload")
+added_contract=$(grep -i '^x-gympulse-contract:' /tmp/smoke.headers | tr -d '\r' | awk '{print $2}')
+added_read_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" "$API/api/v1/logs/2026-01-17" "${auth[@]}")
+added_read_body=$(cat /tmp/smoke.body)
+added_nameless_status=$(curl -s -o /tmp/smoke.body -w "%{http_code}" -X POST "$API/api/v1/logs" \
+  "${auth[@]}" -H "Content-Type: application/json" \
+  -d "{\"date\":\"2026-01-18\",\"type_id\":\"push\",\"subtype_id\":\"hypertrophy\",\"template_id\":\"$template_id\",\"set_logs\":[{\"set_index\":1,\"actual_reps\":8,\"completed\":true}]}")
+added_nameless_body=$(cat /tmp/smoke.body)
+if [ "$added_status" = "201" ] && [ "$added_read_status" = "200" ] && [ "$added_nameless_status" = "422" ] \
+  && python3 -c "
+import json,sys
+contract, read, refused = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+assert tuple(map(int, contract.split('.'))) >= (1, 30, 0)
+sets = [(s['exercise_name'], s['set_index'], s['exercise_id'] is None) for s in read['set_logs']]
+assert sets == [('Smoke Bench Press', 1, False), ('Smoke Cable Fly', 1, True), ('Smoke Cable Fly', 2, True)], sets
+assert refused['code'] == 'VALIDATION_ERROR' and refused['details']['field'] == 'set_logs'
+" "$added_contract" "$added_read_body" "$added_nameless_body" 2>/dev/null; then
+  ok "added exercise stored after the saved workout's sets under its cleaned name; X-GymPulse-Contract $added_contract; a set with no exercise 422"
+else
+  bad "added-exercise acceptance failed (create=$added_status read=$added_read_status nameless=$added_nameless_status contract=$added_contract)" "$(echo "$added_read_body" | head -c 280)"
 fi
 
 # ---------- 13. completed sport activity ----------
