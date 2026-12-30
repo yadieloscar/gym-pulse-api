@@ -11,6 +11,19 @@
 
 ## Conventions
 
+Contract version: **1.30.0**
+
+- Every response, an error included, carries `X-GymPulse-Contract: <version>`,
+  the version of this document the server implements (since contract 1.30.0,
+  and exposed to browser clients). A client reads it to decide whether a
+  request shape that an older server would refuse is safe to send, and treats
+  a response without the header as older than 1.30.0. Most additions are
+  still detected the way their section says (a key on a response, or a 404
+  without the error envelope); the header is for a change that only widens
+  what a request may carry, such as "Exercises added during the workout"
+  under "Logs". `internal/middleware.ContractVersion` holds the value, and a
+  test fails when it differs from the line above or from the newest version
+  this document names.
 - Base: `http://localhost:8080` (dev) / Railway prod URL.
 - Auth: all `/api/v1/*` endpoints require `Authorization: Bearer <jwt>`.
   Production validates the configured issuer and audience using bounded JWKS
@@ -48,9 +61,10 @@
 - All bodies are JSON, snake_case. **The client must not camelCase anything.**
 - Browser preflight accepts `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and
   `OPTIONS`, including `Authorization`, `Content-Type`, and `Idempotency-Key`.
-  `X-Request-ID` is exposed to browser clients for support correlation. The
-  server generates it for every request as 32 lowercase hex characters; a
-  client-supplied `X-Request-ID` is ignored.
+  `X-Request-ID` and `X-GymPulse-Contract` are exposed to browser clients. The
+  server generates `X-Request-ID` for every request as 32 lowercase hex
+  characters, for support correlation; a client-supplied `X-Request-ID` is
+  ignored.
 - JSON bodies are limited to 1 MiB and exactly one JSON value. Oversized bodies
   return `413 REQUEST_TOO_LARGE` with `details.max_bytes: 1048576`; malformed or
   trailing JSON returns `400 BAD_REQUEST`.
@@ -2542,9 +2556,11 @@ Body:
     { "exercise_id": "uuid", "sets": 4, "reps": 8, "weight": 0 }
   ],
   "set_logs": [
-    { "exercise_id": "uuid", "set_index": 1, "target_reps": 8, "target_weight": 135,
+    { "exercise_id": "uuid (or absent, see below)", "set_index": 1, "target_reps": 8, "target_weight": 135,
       "actual_reps": 8, "actual_weight": 135, "duration_seconds": null, "completed": true,
-      "superset_group": "1..20 | null (optional)" }
+      "superset_group": "1..20 | null (optional)" },
+    { "exercise_name": "Cable Curl", "exercise_category": "pull", "exercise_modality": "strength",
+      "set_index": 1, "actual_reps": 12, "actual_weight": 30, "completed": true }
   ],
   "session_notes": "string|null",
   "operation_key": "string (optional)"
@@ -2569,7 +2585,7 @@ request (the template must still be owned, and the date not in the future).
 or `duration_seconds` (a cardio set, or a timed hold or stretch) → 422 otherwise. `target_*` snapshot the plan at
 session start; `actual_*` are what was performed. `overrides` (per-exercise
 aggregates: notes/skipped) and `set_logs` coexist.
-Exercise references must belong to the authenticated user and, for a templated
+An `exercise_id` must belong to the authenticated user and, for a templated
 log, to that template; invalid or foreign references return 422 without writing
 any part of the log. Immutable exercise name/category/modality snapshots are
 derived server-side so released clients keep their existing payload shape.
@@ -2582,6 +2598,41 @@ no exercise order, so adjacency and group size are not checked here. Every
 returned set log carries the key, `null` when not grouped. The value is part
 of the payload an `Idempotency-Key` replay compares.
 
+**Exercises added during the workout (contract 1.30.0, additive).** A set log
+may leave out `exercise_id` (or send `null`). It then belongs to an exercise
+the athlete added to this workout only, which is not on the saved workout,
+and must carry its own snapshot:
+
+- `exercise_name`: required; trimmed, each run of whitespace collapsed to one
+  space, then 1 to 120 characters. It is stored as cleaned.
+- `exercise_category`: required; a workout type id other than `rest` (the
+  catalog exercise's category, or the workout's `type_id` for a typed name).
+- `exercise_modality`: required; `strength` or `cardio`.
+
+Sets with the same name, compared without case, are one exercise: each
+`set_index` may appear once, and they must agree on `superset_group`. Any of
+these broken → 422 `VALIDATION_ERROR` with `details.field = "set_logs"`, and
+nothing is written. The other set rules apply unchanged (a completed set
+records `actual_reps` or `duration_seconds`; none on a rest day). A log with
+or without `template_id` may carry them, on `POST` and on `PUT`. The saved
+workout does not change.
+
+A set that does send `exercise_id` is unchanged: its snapshot comes from the
+saved exercise, and any `exercise_name`, `exercise_category`, or
+`exercise_modality` sent with it is ignored, so a client may send back a set
+log as it read it. The cleaned values are what an `Idempotency-Key` replay
+compares.
+
+A read returns these sets with `exercise_id: null` and the snapshot, after
+the saved workout's sets and in the order they were sent, so a client groups
+them by `exercise_name` and keeps the order the athlete added them in. They
+count in lift records, the lift's history, volume, and the export like any
+other set stored by name.
+
+A server older than 1.30.0 requires `exercise_id` and answers 422 for the
+whole log. A client sends such a set only to a server whose
+`X-GymPulse-Contract` is 1.30.0 or later (see "Conventions").
+
 ### `GET|PUT|DELETE /api/v1/logs/{date}` — `date` is `YYYY-MM-DD`.
 
 `GET` returns the full `DayLog` including a `set_logs[]` array (flat; group by
@@ -2592,10 +2643,10 @@ carries `import_id` (`null` unless the log was created by a workout import,
 see "Workout history import"), and each set log carries the immutable
 `exercise_name`, `exercise_category`, and `exercise_modality` snapshot.
 `exercise_id` is `null` when the set has no saved-workout exercise (an
-imported set with no single saved-workout exercise of the same name, or a set
-whose exercise was later deleted); clients group such sets by
-`exercise_name`. Set logs are ordered by when they were performed, then
-`exercise_id` and `set_index`.
+imported set with no single saved-workout exercise of the same name, a set
+whose exercise was later deleted, or a set of an exercise added during the
+workout); clients group such sets by `exercise_name`. Set logs are ordered by
+when they were performed, then `exercise_id` and `set_index`.
 
 **PUT also replaces the day's workout** when any of `type_id`, `subtype_id`,
 `template_id` are present:
