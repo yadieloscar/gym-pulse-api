@@ -152,6 +152,27 @@ Not run, and why:
   the engine are unmeasured, and no Claude-written draft has been produced by the real provider.
 - `./scripts/smoke-toggle.sh` and the `container-scan` job: no Docker daemon in this session.
 
+### Amendment A1 and the merge of main, run 2026-12-31 in a cloud session
+
+- `main` was merged in (the gate now also runs the image scan and the smoke job). The merge had no
+  conflict but broke one thing silently: `main` moved the smoke script's scratch files to a
+  per-run folder, and the meal prep steps still read the old path, so the batch step failed.
+  Fixed in `scripts/smoke.sh`.
+- `./scripts/gate.sh`: every step of the `ci` job passed (secret scan, Swagger drift, database
+  design, contract drift, lint, build, govulncheck, tests, the 90% coverage gate). The
+  `container-scan` and `smoke` jobs **failed here and are unverified as the gate runs them**: the
+  image build cannot reach the Alpine package mirror from this session, so no image was built or
+  scanned and the Compose stack never started. The gate record for the commit is a failure, and
+  no `local-gate` status was posted (GitHub refused the write from this session).
+- The smoke job's steps were run by hand against the same code built natively, with a local
+  PostgreSQL 16 holding the runtime role: migrations applied by `./cmd/migrate`, the API booted
+  with the smoke stack's settings, the security validator passed, `scripts/smoke.sh` passed
+  **64 of 64**, and the DAO integration suite and the migration checks passed. That run had a
+  placeholder `ANTHROPIC_API_KEY` and no `PREP_DRAFT_PROVIDER`: the engine wrote the drafts, which
+  is amendment A1 seen on the wire.
+- Before merge, on a machine with Docker: `./scripts/gate.sh`, for the image build, the Trivy
+  scan, and the smoke job as CI runs it.
+
 ### Analyze stage, part 1
 
 Read `spec.md`, `plan.md`, `data-model.md`, `quickstart.md`, the OpenAPI file, and this list against
