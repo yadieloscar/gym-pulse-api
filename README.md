@@ -85,8 +85,12 @@ generated documentation are operational surfaces outside the authenticated appli
 | `USDA_FDC_BASE_URL` | No | `https://api.nal.usda.gov` | Override for tests and staging |
 | `OPEN_FOOD_FACTS_BASE_URL` | No | `https://world.openfoodfacts.org` | Override for tests and staging (`https://world.openfoodfacts.net` is their staging host) |
 | `PROGRAM_GENERATION_PROVIDER` | No | `rules` | `rules` builds program drafts in-process (deterministic, no key, no daily limit); `model` uses the Claude adapter and needs `ANTHROPIC_API_KEY`, otherwise it falls back to `rules` with a warning |
-| `ANTHROPIC_API_KEY` | No | — | Server-only key for the `model` provider; unused by `rules` |
+| `ANTHROPIC_API_KEY` | No | — | Server-only key for the program `model` provider and for Claude-written prep drafts; unused otherwise |
 | `PROGRAM_GENERATION_MODEL` | No | `claude-opus-5-5` | Claude model id used for program drafts |
 | `PROGRAM_GENERATION_DAILY_LIMIT` | No | `5` | Succeeded drafts per athlete per local day |
 | `PROGRAM_GENERATION_TIMEOUT` | No | `45s` | Wall-clock bound for one generation call; the API answers `503 GENERATION_UNAVAILABLE` past it |
 | `ANTHROPIC_BASE_URL` | No | SDK default | Override for tests and staging only |
+| `PREP_DRAFT_PROVIDER` | No | `engine` | Who writes a prep draft: `engine` (the service's own engine, no key, no daily limit) or `claude` (needs `ANTHROPIC_API_KEY`, otherwise the engine writes with a warning). A key alone turns nothing on. Every number in a draft is the service's either way |
+| `PREP_DRAFT_MODEL` | No | `claude-opus-5-6` | Claude model id used for prep drafts; this model needs 30-day data retention on the Anthropic account |
+| `PREP_DRAFT_DAILY_LIMIT` | No | `10` | Claude-written prep drafts per athlete per local day; past it the engine writes the draft |
+| `PREP_DRAFT_TIMEOUT` | No | `30s` | Wall-clock bound for one provider call; past it the engine writes the draft |

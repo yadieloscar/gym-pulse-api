@@ -19,7 +19,7 @@ The document uses three labels:
 - **Target**: the chosen future design. A target is not deployed until a later migration, code
   change, and PostgreSQL-backed verification land.
 
-The current inventory contains **49 tables and 529 supported columns**. For the Supabase-managed
+The current inventory contains **52 tables and 557 supported columns**. For the Supabase-managed
 `auth.users` table, only the `id` column is part of GymPulse's supported persistence contract;
 provider-managed columns are deliberately outside this inventory.
 
@@ -1404,6 +1404,90 @@ policies and existing Data API roles have table privileges revoked.
 
 **Migration source**: 040.
 
+### Table: `public.prep_batches`
+
+**Purpose**: A number of portions of one saved meal an athlete plans to cook and then eats from. It copies the meal's name, heading, and items when it is added, so a later change to the meal never changes it. It stores no energy or macro values; they are always computed from its foods' current facts. Logging a portion inserts ordinary `food_entries` rows, which never reference a batch.
+
+| Column | Type | Null/default | Meaning | Sensitivity |
+|---|---|---|---|---|
+| `id` | `uuid` | not null | Batch identity | Operational |
+| `user_id` | `uuid` | not null | Authenticated owner | Account |
+| `source_meal_id` | `uuid` | nullable | The saved meal the batch was added from, while that meal exists; never read to build the batch | Operational |
+| `name` | `text` | not null | Meal name copied when the batch was added, 1–60 chars | Health |
+| `section` | `text` | nullable | Day heading its portions are logged under unless the log names another; same four values as `food_entries.section` | Health |
+| `portions` | `smallint` | not null | Portions the batch makes, 1–30 | Health |
+| `portions_left` | `smallint` | not null | Portions not yet eaten, 0 to `portions` | Health |
+| `cooked_at` | `timestamptz` | nullable | When the batch was marked cooked; null while it is still to cook | Health |
+| `finished_at` | `timestamptz` | nullable | When the last portion went; orders the finished list | Health |
+| `note` | `text` | nullable | Athlete's own note, 1–600 chars | Health |
+| `revision` | `bigint` | not null; `1` | Optimistic revision; advances on every change, a logged portion included | Operational |
+| `created_at` | `timestamptz` | not null; `now()` | Record instant | Health |
+| `updated_at` | `timestamptz` | not null; `now()` | Last change instant | Health |
+
+**Current constraints and indexes**
+
+- PK `id`; FK `user_id → auth.users(id) ON DELETE CASCADE`; FK `source_meal_id → saved_meals(id) ON DELETE SET NULL`.
+- Checks: `char_length(name)` 1–60; `section` is one of the four headings or null; `portions` 1–30; `note` null or 1–600 chars; `revision > 0`; `ck_prep_batches_left` keeps `portions_left` in 0..`portions`; `ck_prep_batches_to_cook` gives a batch not yet cooked every portion; `ck_prep_batches_finished` sets `finished_at` exactly when the batch is cooked with none left.
+- `ix_prep_batches_user_open(user_id, created_at, id) WHERE finished_at IS NULL` serves the open lists oldest first and the count for the limit of 20.
+- `ix_prep_batches_user_finished(user_id, finished_at DESC, id) WHERE finished_at IS NOT NULL` serves the ten most recently finished.
+- `ix_prep_batches_source_meal(source_meal_id) WHERE source_meal_id IS NOT NULL` is the referencing side of the saved-meal key.
+
+**Ownership/lifecycle**: Private to the authenticated owner; at most 20 unfinished per athlete, counted in the add and reopen transactions under the `nutrition:` lock. Finished batches are kept and only the newest ten are listed. Hard-deleted by the athlete (no entry references a batch). Account deletion removes the rows before `saved_meals` and `user_foods`. RLS, Data API revocation, and the runtime-role policy come from `secure_table`.
+
+**Migration source**: 064.
+
+### Table: `public.prep_batch_items`
+
+**Purpose**: One food in one portion of a batch, with its serving and amount, copied from the saved meal's item when the batch was added. Owned through its batch.
+
+| Column | Type | Null/default | Meaning | Sensitivity |
+|---|---|---|---|---|
+| `id` | `uuid` | not null | Item identity | Operational |
+| `batch_id` | `uuid` | not null | Owning batch | Operational |
+| `position` | `smallint` | not null | Order in the batch, 0–19 | Health |
+| `catalog_food_id` | `uuid` | nullable | Catalog food | Health |
+| `user_food_id` | `uuid` | nullable | Own food | Health |
+| `serving_label` | `text` | not null | Serving to log, 1–60 chars | Health |
+| `serving_g` | `numeric(7,1)` | not null | Serving weight in grams | Health |
+| `amount` | `numeric(5,2)` | not null | Servings in one portion, 0.1–50 | Health |
+
+**Current constraints and indexes**
+
+- PK `id`; FK `batch_id → prep_batches(id) ON DELETE CASCADE`; FK `catalog_food_id → food_catalog(id) ON DELETE RESTRICT`; FK `user_food_id → user_foods(id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED` (checked at commit, after the identity cascade has removed both the batch and the food).
+- Checks: `position` 0–19; `ck_prep_batch_items_food` requires exactly one food reference; serving label 1–60; `serving_g` in (0, 5000]; `amount` 0.1–50.
+- Unique `ux_prep_batch_items_position(batch_id, position)` keeps the order and, with the position check, caps a batch at 20 items.
+- Unique `ux_prep_batch_items_food_serving(batch_id, COALESCE(catalog_food_id, user_food_id), serving_g, serving_label)` allows a food and serving once per batch.
+- `ix_prep_batch_items_user_food(user_food_id) WHERE user_food_id IS NOT NULL` is the referencing side of the own-food key.
+
+**Ownership/lifecycle**: Inherited from the batch; written once, by one `INSERT ... SELECT` from the owner's saved meal in the add transaction, and never changed. RLS, Data API revocation, and the runtime-role policy come from `secure_table`.
+
+**Migration source**: 064.
+
+### Table: `public.prep_draft_generations`
+
+**Purpose**: Per-athlete ledger of Claude-written prep drafts, used only to enforce the daily limit; it stores no request text, no target, and no draft. Drafts written by the service's own engine are not recorded.
+
+| Column | Type | Null/default | Meaning | Sensitivity |
+|---|---|---|---|---|
+| `id` | `uuid` | not null | Attempt identity | Operational |
+| `user_id` | `uuid` | not null | Authenticated owner | Account |
+| `local_date` | `date` | not null | Athlete's civil date in the profile timezone when reserved | Operational |
+| `status` | `text` | not null; `'pending'` | `pending`, `succeeded`, or `failed` | Operational |
+| `model` | `text` | not null | Configured provider model id at request time | Operational |
+| `created_at` | `timestamptz` | not null; `now()` | Reservation instant | Operational |
+| `completed_at` | `timestamptz` | null | When the provider answered | Operational |
+
+**Current constraints and indexes**
+
+- FK `user_id → auth.users(id) ON DELETE CASCADE`.
+- Check: `status IN ('pending', 'succeeded', 'failed')`.
+- Index `ix_prep_draft_generations_user_date(user_id, local_date, status)` serves the daily count.
+- Reservation runs under a per-athlete advisory lock (`prep-draft:`): count `succeeded` rows plus `pending` rows younger than the provider timeout and a margin for the local date; insert `pending` when below the limit. The provider call happens outside the transaction; the row is then set to `succeeded` or `failed`. Failed and stale pending rows never count, so a provider failure never costs the athlete a draft.
+
+**Ownership/lifecycle**: Private to the authenticated owner. Account deletion removes the rows; `secure_table` provisions RLS without direct-client policies, the Data API revoke, and the runtime-role grant and policy. Not part of the account data export: the rows describe no athlete data.
+
+**Migration source**: 065.
+
 ### Table: `public.nutrition_profiles`
 
 **Purpose**: The athlete's saved macro calculator plan: the numbers they entered and the targets the service computed when they saved. One row per athlete. Meal templates are never stored; they are rebuilt from the stored targets and the service's fixed USDA food list on every read.
@@ -1697,11 +1781,14 @@ The count is derived from the final state after migration 041, not the sum of ev
 
 | Parent | Child/reference | Delete action | Historical effect |
 |---|---|---|---|
-| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes`, `weekly_changes`, `sport_activity_health_sessions` | Cascade | Removes all application-owned data |
-| `food_catalog` | `food_entries`, `saved_meal_items` | Restrict | Catalog rows are never deleted; entries and meal items keep their reference |
+| `auth.users` | `user_profiles`, `training_profiles`, `programs`, `scheduled_workouts`, `workout_sessions`, `day_participation`, `idempotency_records`, `legacy_adoptions`, six legacy roots, `sport_activities`, `mobility_sessions`, `workout_imports`, `knee_kit_days`, `criteria_training_blocks`, `user_foods`, `food_entries`, `saved_meals`, `prep_batches`, `prep_draft_generations`, `nutrition_profiles`, `stretch_libraries`, `weeks_off`, `exercise_notes`, `weekly_changes`, `sport_activity_health_sessions` | Cascade | Removes all application-owned data |
+| `food_catalog` | `food_entries`, `saved_meal_items`, `prep_batch_items` | Restrict | Catalog rows are never deleted; entries, meal items, and batch items keep their reference |
 | `user_foods` | `food_entries` | Restrict | Own foods are archived, never deleted |
 | `user_foods` | `saved_meal_items` | No action, deferred | A held own food cannot be deleted on its own; the identity cascade removes meal and food together |
 | `saved_meals` | `saved_meal_items` | Cascade | Removes the meal's composition; logged entries are untouched |
+| `saved_meals` | `prep_batches` (`source_meal_id`) | Set null | A batch keeps its own copy of the name, heading, and items when its meal is deleted |
+| `user_foods` | `prep_batch_items` | No action, deferred | Same rule as a meal item: the identity cascade removes batch and food together |
+| `prep_batches` | `prep_batch_items` | Cascade | Removes the batch's composition; logged entries are untouched |
 | `program_workouts`, `program_exercises`, `exercise_catalog` | `weekly_changes` | Set null | Keeps the athlete's answer as history without its program or catalog link |
 | `workout_templates` | `exercises` | Cascade | Removes mutable template composition |
 | `workout_templates` | `day_logs`, `weekly_plans`, `plan_overrides` | Set null | Keeps log/plan row but loses template provenance |
@@ -1790,6 +1877,7 @@ snapshot; `set_logs` is the preferred per-set history.
 | Food logging | `food_catalog`, `user_foods`, `food_entries`, `food_barcode_misses`, `nutrition_days` | Search and barcode lookups, recents, day entries with the day as their sum | Shared published facts; owner-scoped entries with snapshot values; same-transaction rollup |
 | Macro calculator | `nutrition_profiles`, idempotency | Owner read by primary key; the data export also reads it | Athlete-saved input with the targets computed at save; templates rebuilt on read, never stored |
 | Saved meals | `saved_meals`, `saved_meal_items`, idempotency; logging writes `food_entries` and `nutrition_days` | Owner list with current food facts; the data export also reads it | Athlete-authored revisioned list; values never stored; logged entries carry no link back |
+| Meal prep | `prep_batches`, `prep_batch_items`, idempotency; adding reads `saved_meals` and `saved_meal_items`; a portion log writes `food_entries` and `nutrition_days` | Owner prep list (open batches, ten newest finished) with current food facts and the shopping list derived from it; the data export also reads it | Athlete-authored revisioned copy of a saved meal; values never stored; logged entries carry no link back |
 | Criteria training blocks | Blocks, stages, exposures, transitions, idempotency | Authoritative progress and pending response counts | Athlete-authored record; no automatic plan mutation |
 | Account deletion | All user-owned roots, avatar storage, then auth provider | None | Retryable destructive workflow |
 
@@ -1857,6 +1945,13 @@ snapshot; `set_logs` is the preferred per-set history.
 | `saved_meal_items` | `ux_saved_meal_items_position(meal_id, position)` unique | Item order; 20-item cap with the position check |
 | `saved_meal_items` | `ux_saved_meal_items_food_serving(meal_id, COALESCE(catalog_food_id, user_food_id), serving_g, serving_label)` unique | A food and serving once per meal |
 | `saved_meal_items` | `ix_saved_meal_items_user_food(user_food_id)` partial | Referencing side of the own-food key |
+| `prep_draft_generations` | `ix_prep_draft_generations_user_date(user_id, local_date, status)` | Daily Claude-written prep draft count per athlete |
+| `prep_batches` | `ix_prep_batches_user_open(user_id, created_at, id)` partial | Open batches oldest first; count for the limit of 20 |
+| `prep_batches` | `ix_prep_batches_user_finished(user_id, finished_at DESC, id)` partial | Ten most recently finished batches |
+| `prep_batches` | `ix_prep_batches_source_meal(source_meal_id)` partial | Referencing side of the saved-meal key |
+| `prep_batch_items` | `ux_prep_batch_items_position(batch_id, position)` unique | Item order; 20-item cap with the position check |
+| `prep_batch_items` | `ux_prep_batch_items_food_serving(batch_id, COALESCE(catalog_food_id, user_food_id), serving_g, serving_label)` unique | A food and serving once per batch |
+| `prep_batch_items` | `ix_prep_batch_items_user_food(user_food_id)` partial | Referencing side of the own-food key |
 | `criteria_training_blocks` | `idx_criteria_training_blocks_user_status_updated` | Owner/status bounded summary pages |
 | `criteria_training_blocks` | `idx_criteria_training_blocks_program` | Nullable program association/set-null |
 | `criteria_training_exposures` | `idx_criteria_training_exposures_block_created` | Latest exposure history |
@@ -1992,9 +2087,12 @@ activity updates `scheduled_workouts`; it never takes `program:`.
 Every new workflow touching both domains must preserve that order. Single-session set changes lock
 the owned session row directly. Avoid waiting on network I/O inside a transaction.
 
-Nutrition day saves, food-entry writes, and saved-meal writes (create, change, delete, log) share
-the `nutrition:<user UUID>` lock, so an entry rollup, a meal log, and a typed save for the same
-athlete never interleave, and the saved-meal count and name checks are exact. Outside food sources are called
+Nutrition day saves, food-entry writes, saved-meal writes (create, change, delete, log), and
+prep-batch writes (add, change, remove, log a portion) share
+the `nutrition:<user UUID>` lock, so an entry rollup, a meal log, a portion log, and a typed save for the same
+athlete never interleave, and the saved-meal count and name checks and the open-batch count are exact.
+A portion log writes its entries, the day's totals, and the batch's count in that one transaction,
+so two phones logging the last portion both land and the count stops at zero. Outside food sources are called
 before any transaction opens.
 
 Knee Kit day saves take only the `knee-kit:<user UUID>` lock, which serializes the idempotency
@@ -2563,6 +2661,8 @@ Report one of:
 | 061 | `sport_activity_health_sessions` (the Apple Health sessions attached to a sport log), `secure_table` provisioning; `sport_activities.started_at` (nullable). Additive; no row rewritten and no credit changed |
 | 062 | `weekly_changes` (the athlete's accepted, skipped, and undone answers to a week's proposed targets), checks, one-answer unique index, `secure_table` provisioning. Additive; no row rewritten |
 | 063 | `weekly_changes` may be a lighter week: `kind` allows `lighter_week`, the lift's reps become nullable, `workouts` and `removed_sets` (JSONB), a shape check per kind, one-lighter-week unique index. Additive; no row rewritten |
+| 064 | `prep_batches` and `prep_batch_items` (a batch of portions copied from a saved meal; no stored values), state checks, open, finished, source-meal, and item indexes, `secure_table` provisioning. Additive; no row rewritten |
+| 065 | `prep_draft_generations` daily-limit ledger for Claude-written prep drafts (no request text, target, or draft), date index, `secure_table` provisioning |
 
 ## 19. Decision summary
 

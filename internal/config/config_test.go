@@ -17,7 +17,7 @@ func setEnv(t *testing.T, key, val string) {
 // clearAll unsets all relevant env vars.
 func clearAll(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"DATABASE_URL", "DATABASE_LOCK_URL", "DATABASE_MIGRATE_URL", "ALLOW_OWNER_DATABASE_URL", "SUPABASE_JWT_SECRET", "PORT", "ENVIRONMENT", "LOG_LEVEL", "ALLOWED_ORIGINS", "SUPABASE_JWKS_URL", "SUPABASE_JWT_ISSUER", "SUPABASE_JWT_AUDIENCE", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_AVATAR_BUCKET", "DATABASE_MAX_CONNS", "DATABASE_MIN_CONNS", "DATABASE_LOCK_MAX_CONNS", "DATABASE_MAX_CONN_LIFETIME", "DATABASE_MAX_CONN_IDLE_TIME", "DATABASE_HEALTH_CHECK_PERIOD", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "PROGRAM_GENERATION_PROVIDER", "PROGRAM_GENERATION_MODEL", "PROGRAM_GENERATION_DAILY_LIMIT", "PROGRAM_GENERATION_TIMEOUT", "ALLOWED_USER_IDS"} {
+	for _, k := range []string{"DATABASE_URL", "DATABASE_LOCK_URL", "DATABASE_MIGRATE_URL", "ALLOW_OWNER_DATABASE_URL", "SUPABASE_JWT_SECRET", "PORT", "ENVIRONMENT", "LOG_LEVEL", "ALLOWED_ORIGINS", "SUPABASE_JWKS_URL", "SUPABASE_JWT_ISSUER", "SUPABASE_JWT_AUDIENCE", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_AVATAR_BUCKET", "DATABASE_MAX_CONNS", "DATABASE_MIN_CONNS", "DATABASE_LOCK_MAX_CONNS", "DATABASE_MAX_CONN_LIFETIME", "DATABASE_MAX_CONN_IDLE_TIME", "DATABASE_HEALTH_CHECK_PERIOD", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "PROGRAM_GENERATION_PROVIDER", "PROGRAM_GENERATION_MODEL", "PROGRAM_GENERATION_DAILY_LIMIT", "PROGRAM_GENERATION_TIMEOUT", "PREP_DRAFT_PROVIDER", "PREP_DRAFT_MODEL", "PREP_DRAFT_DAILY_LIMIT", "PREP_DRAFT_TIMEOUT", "ALLOWED_USER_IDS"} {
 		t.Setenv(k, "")
 	}
 }
@@ -649,6 +649,89 @@ func TestLoad_ProgramGenerationDefaultsAndOverrides(t *testing.T) {
 	}
 	setEnv(t, "PROGRAM_GENERATION_DAILY_LIMIT", "5")
 	setEnv(t, "PROGRAM_GENERATION_TIMEOUT", "never")
+	if _, err := Load(); err == nil {
+		t.Fatal("an unparsable timeout must fail to load")
+	}
+}
+
+func TestLoad_PrepDraftSettings(t *testing.T) {
+	clearAll(t)
+	setValidDevelopmentEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	// Without a key the engine writes every draft, and nothing is flagged.
+	if cfg.PrepDraftUsesClaude() || cfg.PrepDraftProvider != PrepDraftProviderEngine || cfg.PrepDraftProviderFallback {
+		t.Fatalf("no key must mean the engine without a fallback: %+v", cfg)
+	}
+	if cfg.PrepDraftModel != DefaultPrepDraftModel || cfg.PrepDraftDailyLimit != DefaultPrepDraftDailyLimit || cfg.PrepDraftTimeout != DefaultPrepDraftTimeout {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	if DefaultPrepDraftModel != "claude-opus-5-6" || DefaultPrepDraftDailyLimit != 10 || DefaultPrepDraftTimeout != 30*time.Second {
+		t.Fatal("the documented defaults changed")
+	}
+
+	// Asking for Claude without a key falls back to the engine and says so.
+	setEnv(t, "PREP_DRAFT_PROVIDER", " Claude ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PrepDraftUsesClaude() || !cfg.PrepDraftProviderFallback {
+		t.Fatalf("claude without a key must fall back with a flag: %+v", cfg)
+	}
+
+	// A key alone turns nothing on (spec 051 FR-028 as amended): the same key
+	// may be there for program generation.
+	setEnv(t, "PREP_DRAFT_PROVIDER", "")
+	setEnv(t, "ANTHROPIC_API_KEY", "sk-test")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PrepDraftUsesClaude() || cfg.PrepDraftProvider != PrepDraftProviderEngine || cfg.PrepDraftProviderFallback {
+		t.Fatalf("a key alone must leave the engine writing, without a flag: %+v", cfg)
+	}
+
+	// Claude asked for by name, with a key, is the writer.
+	setEnv(t, "PREP_DRAFT_PROVIDER", "claude")
+	setEnv(t, "PREP_DRAFT_MODEL", " claude-sonnet-5-6 ")
+	setEnv(t, "PREP_DRAFT_DAILY_LIMIT", "3")
+	setEnv(t, "PREP_DRAFT_TIMEOUT", "12s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.PrepDraftUsesClaude() || cfg.PrepDraftProviderFallback || cfg.PrepDraftModel != "claude-sonnet-5-6" || cfg.PrepDraftDailyLimit != 3 || cfg.PrepDraftTimeout != 12*time.Second {
+		t.Fatalf("overrides not applied: %+v", cfg)
+	}
+	// Program generation keeps its own switch: a key alone does not move it.
+	if cfg.ProgramGenerationUsesModel() {
+		t.Fatalf("the prep setting changed program generation: %+v", cfg)
+	}
+
+	// "engine" forces the engine even with a key.
+	setEnv(t, "PREP_DRAFT_PROVIDER", "engine")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PrepDraftUsesClaude() || cfg.PrepDraftProviderFallback {
+		t.Fatalf("engine must win over a key: %+v", cfg)
+	}
+
+	setEnv(t, "PREP_DRAFT_PROVIDER", "oracle")
+	if _, err := Load(); err == nil {
+		t.Fatal("an unknown provider must fail to load")
+	}
+	setEnv(t, "PREP_DRAFT_PROVIDER", "claude")
+	setEnv(t, "PREP_DRAFT_DAILY_LIMIT", "0")
+	if _, err := Load(); err == nil {
+		t.Fatal("a zero daily limit must fail to load")
+	}
+	setEnv(t, "PREP_DRAFT_DAILY_LIMIT", "10")
+	setEnv(t, "PREP_DRAFT_TIMEOUT", "soon")
 	if _, err := Load(); err == nil {
 		t.Fatal("an unparsable timeout must fail to load")
 	}

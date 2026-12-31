@@ -176,6 +176,7 @@ func main() {
 	foodRepo := dao.NewFoodDAO(pool)
 	foodEntryRepo := dao.NewFoodEntryDAO(pool)
 	savedMealRepo := dao.NewSavedMealDAO(pool)
+	prepRepo := dao.NewPrepDAO(pool)
 	stretchLibraryRepo := dao.NewStretchLibraryDAO(pool)
 	weekOffRepo := dao.NewWeekOffDAO(pool)
 	weeklyChangeRepo := dao.NewWeeklyChangeDAO(pool)
@@ -224,6 +225,23 @@ func main() {
 	openFoodFactsSource := service.NewOpenFoodFactsSource(cfg.OpenFoodFactsBaseURL, cfg.FoodSourceUserAgent, nil)
 	foodSvc := service.NewFoodService(foodRepo, foodEntryRepo, trainingProfileRepo, usdaSource, openFoodFactsSource)
 	savedMealSvc := service.NewSavedMealService(savedMealRepo, trainingProfileRepo)
+	// Claude writes prep drafts wherever a key is set; the service's own
+	// engine writes them otherwise, and stands in whenever the provider
+	// cannot (spec 051, part 3).
+	prepProvider := service.PrepDraftProvider{}
+	if cfg.PrepDraftUsesClaude() {
+		prepProvider = service.PrepDraftProvider{
+			Writer:  service.NewAnthropicPrepDraftWriter(cfg.AnthropicAPIKey, cfg.AnthropicBaseURL, cfg.PrepDraftModel, cfg.PrepDraftTimeout),
+			Ledger:  dao.NewPrepDraftDAO(pool, cfg.PrepDraftTimeout+generationLedgerMargin),
+			Model:   cfg.PrepDraftModel,
+			Limit:   cfg.PrepDraftDailyLimit,
+			Timeout: cfg.PrepDraftTimeout,
+		}
+	} else if cfg.PrepDraftProviderFallback {
+		logger.Warn("PREP_DRAFT_PROVIDER=claude without ANTHROPIC_API_KEY; the engine writes prep drafts instead")
+	}
+	prepDraftSvc := service.NewPrepDraftService(nutritionRepo, nutritionProfileRepo, trainingProfileRepo, foodRepo, dao.NewPrepAcceptDAO(pool), prepProvider)
+	prepSvc := service.NewPrepService(prepRepo, trainingProfileRepo, prepDraftSvc)
 	stretchLibrarySvc := service.NewStretchLibraryService(stretchLibraryRepo)
 	weekOffSvc := service.NewWeekOffService(weekOffRepo)
 	weeklyChangeSvc := service.NewWeeklyChangeService(weeklyChangeRepo, v)
@@ -272,6 +290,7 @@ func main() {
 	nutritionHandler := handler.NewNutritionHandler(nutritionSvc)
 	foodHandler := handler.NewFoodHandler(foodSvc)
 	savedMealHandler := handler.NewSavedMealHandler(savedMealSvc)
+	prepHandler := handler.NewPrepHandler(prepSvc).WithDrafts(prepDraftSvc, cfg.PrepDraftTimeout)
 	nutritionPlanHandler := handler.NewNutritionPlanHandler(nutritionPlanSvc)
 	stretchLibraryHandler := handler.NewStretchLibraryHandler(stretchLibrarySvc)
 	weekOffHandler := handler.NewWeekOffHandler(weekOffSvc)
@@ -287,15 +306,18 @@ func main() {
 	// screen's burst of requests costs one lookup; avatar uploads above keep
 	// asking the database.
 	activeUsers := middleware.NewActiveUserCache(authUserRepo, middleware.DefaultActiveUserCacheTTL)
-	r := router.New(cfg, logger, activeUsers, templateHandler, logHandler, statsHandler, settingsHandler, profileHandler, bodyWeightHandler, exerciseCatalogHandler, planHandler, accountHandler, readinessHandler, trainingProfileHandler, programHandler, scheduleHandler, planTransitionHandler, workoutSessionHandler, participationHandler, sportActivityHandler, healthExportHandler, nutritionHandler, foodHandler, trainingBlockHandler, programGenerationHandler, exportHandler, mobilitySessionHandler, kneeKitHandler, workoutImportHandler, savedMealHandler, nutritionPlanHandler, stretchLibraryHandler, weekOffHandler, exerciseNoteHandler, programRecapHandler, weeklyChangeHandler)
+	r := router.New(cfg, logger, activeUsers, templateHandler, logHandler, statsHandler, settingsHandler, profileHandler, bodyWeightHandler, exerciseCatalogHandler, planHandler, accountHandler, readinessHandler, trainingProfileHandler, programHandler, scheduleHandler, planTransitionHandler, workoutSessionHandler, participationHandler, sportActivityHandler, healthExportHandler, nutritionHandler, foodHandler, trainingBlockHandler, programGenerationHandler, exportHandler, mobilitySessionHandler, kneeKitHandler, workoutImportHandler, savedMealHandler, nutritionPlanHandler, stretchLibraryHandler, weekOffHandler, exerciseNoteHandler, programRecapHandler, weeklyChangeHandler, prepHandler)
 
 	// Start server with graceful shutdown.
-	// Program generation holds a response open for up to its timeout, so the
-	// server write timeout must exceed it; every other route stays well
-	// inside the previous 15 s.
+	// Program generation and prep drafts hold a response open for up to
+	// their timeouts, so the server write timeout must exceed both; every
+	// other route stays well inside the previous 15 s.
 	writeTimeout := 15 * time.Second
 	if generationWrite := cfg.ProgramGenerationTimeout + generationLedgerMargin; generationWrite > writeTimeout {
 		writeTimeout = generationWrite
+	}
+	if draftWrite := cfg.PrepDraftTimeout + generationLedgerMargin; draftWrite > writeTimeout {
+		writeTimeout = draftWrite
 	}
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

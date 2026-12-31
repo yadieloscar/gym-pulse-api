@@ -59,7 +59,7 @@ so that request re-captures `setId`.
 
 ## Rate limits
 
-Most routes share 600 requests per minute per user. Tighter limits: program generation 5/min,
+Most routes share 600 requests per minute per user. Tighter limits: program generation 5/min, prep drafts 12/min,
 schedule rewrites 30/min, food search and barcode 60/min, export and imports 6/min, avatar upload
 and account deletion 10/min.
 

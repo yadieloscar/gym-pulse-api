@@ -9,6 +9,52 @@ definitions:
         type: string
       resource: {}
     type: object
+  model.AcceptPrepDraftMeal:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/model.MealItemInput'
+        type: array
+      name:
+        type: string
+      note:
+        type: string
+      portions:
+        type: integer
+      section:
+        $ref: '#/definitions/model.MealSection'
+    type: object
+  model.AcceptPrepDraftRequest:
+    properties:
+      meals:
+        items:
+          $ref: '#/definitions/model.AcceptPrepDraftMeal'
+        type: array
+      operation_key:
+        type: string
+    type: object
+  model.AcceptedPrepDraft:
+    properties:
+      batches:
+        items:
+          $ref: '#/definitions/model.PrepBatch'
+        type: array
+      meals:
+        items:
+          $ref: '#/definitions/model.SavedMeal'
+        type: array
+    type: object
+  model.AddPrepBatchRequest:
+    properties:
+      meal:
+        $ref: '#/definitions/model.MealRef'
+      note:
+        type: string
+      operation_key:
+        type: string
+      portions:
+        type: integer
+    type: object
   model.AdoptLegacyProgramRequest:
     properties:
       expected_revision:
@@ -259,6 +305,21 @@ definitions:
         description: SubPattern refines isolation and push entries (migration 034);
           nil otherwise.
         type: string
+    type: object
+  model.ChangePrepBatchRequest:
+    properties:
+      cooked:
+        type: boolean
+      expected_revision:
+        type: integer
+      note:
+        type: string
+      operation_key:
+        type: string
+      portions:
+        type: integer
+      portions_left:
+        type: integer
     type: object
   model.CloneStarterProgramRequest:
     properties:
@@ -984,6 +1045,11 @@ definitions:
         items:
           $ref: '#/definitions/model.ExportOwnFood'
         type: array
+      prep_batches:
+        description: PrepBatches is the athlete's prep list, finished batches included.
+        items:
+          $ref: '#/definitions/model.ExportPrepBatch'
+        type: array
       saved_meals:
         items:
           $ref: '#/definitions/model.ExportSavedMeal'
@@ -1040,6 +1106,31 @@ definitions:
       serving_g:
         type: number
       serving_label:
+        type: string
+    type: object
+  model.ExportPrepBatch:
+    properties:
+      cooked_at:
+        type: string
+      created_at:
+        type: string
+      finished_at:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/model.ExportSavedMealItem'
+        type: array
+      name:
+        type: string
+      note:
+        type: string
+      portions:
+        type: integer
+      portions_left:
+        type: integer
+      section:
+        type: string
+      state:
         type: string
     type: object
   model.ExportProfile:
@@ -1727,6 +1818,21 @@ definitions:
           Section is the heading for every entry of this log; nil uses the
           meal's own.
     type: object
+  model.LogPrepRequest:
+    properties:
+      batch:
+        $ref: '#/definitions/model.PrepBatchRef'
+      logged_at:
+        type: string
+      operation_key:
+        type: string
+      section:
+        allOf:
+        - $ref: '#/definitions/model.MealSection'
+        description: |-
+          Section is the heading for every entry of this log; nil uses the
+          batch's own.
+    type: object
   model.MaterializeScheduleRequest:
     properties:
       expected_revision:
@@ -2181,6 +2287,225 @@ definitions:
       weekly:
         items:
           $ref: '#/definitions/model.WeeklyPlanDay'
+        type: array
+    type: object
+  model.PrepBatch:
+    properties:
+      cooked_at:
+        type: string
+      created_at:
+        type: string
+      finished_at:
+        type: string
+      id:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/model.PrepBatchItem'
+        type: array
+      name:
+        type: string
+      note:
+        type: string
+      portions:
+        type: integer
+      portions_left:
+        type: integer
+      revision:
+        type: integer
+      section:
+        $ref: '#/definitions/model.MealSection'
+      source_meal_id:
+        type: string
+      state:
+        $ref: '#/definitions/model.PrepBatchState'
+      totals:
+        $ref: '#/definitions/model.MealTotals'
+      updated_at:
+        type: string
+    type: object
+  model.PrepBatchItem:
+    properties:
+      amount:
+        type: number
+      available:
+        type: boolean
+      batch_amount:
+        type: number
+      batch_grams:
+        type: number
+      carbs_g:
+        type: number
+      energy_kcal:
+        type: integer
+      fat_g:
+        type: number
+      food:
+        $ref: '#/definitions/model.Food'
+      protein_g:
+        type: number
+      serving:
+        $ref: '#/definitions/model.Serving'
+    type: object
+  model.PrepBatchRef:
+    properties:
+      id:
+        type: string
+    type: object
+  model.PrepBatchState:
+    enum:
+    - to_cook
+    - ready
+    - finished
+    type: string
+    x-enum-varnames:
+    - PrepBatchToCook
+    - PrepBatchReady
+    - PrepBatchFinished
+  model.PrepDraft:
+    properties:
+      day:
+        $ref: '#/definitions/model.MealTotals'
+      days:
+        type: integer
+      drafts:
+        $ref: '#/definitions/model.PrepDraftsOffer'
+      fallback_reason:
+        type: string
+      meals:
+        items:
+          $ref: '#/definitions/model.PrepDraftMeal'
+        type: array
+      reason:
+        type: string
+      request_used:
+        type: boolean
+      shopping:
+        items:
+          $ref: '#/definitions/model.ShoppingLine'
+        type: array
+      sized_to:
+        $ref: '#/definitions/model.PrepDraftSizedTo'
+      unfilled:
+        items:
+          $ref: '#/definitions/model.MealSection'
+        type: array
+      written_by:
+        type: string
+    type: object
+  model.PrepDraftMeal:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/model.SavedMealItem'
+        type: array
+      name:
+        type: string
+      note:
+        type: string
+      portions:
+        type: integer
+      section:
+        $ref: '#/definitions/model.MealSection'
+      share:
+        $ref: '#/definitions/model.PrepDraftShare'
+      totals:
+        $ref: '#/definitions/model.MealTotals'
+    type: object
+  model.PrepDraftRequest:
+    properties:
+      days:
+        type: integer
+      exclusions:
+        items:
+          type: string
+        type: array
+      preferred_carbs:
+        items:
+          type: string
+        type: array
+      preferred_proteins:
+        items:
+          type: string
+        type: array
+      request:
+        type: string
+      sections:
+        items:
+          $ref: '#/definitions/model.MealSection'
+        type: array
+      variant:
+        type: integer
+    type: object
+  model.PrepDraftShare:
+    properties:
+      energy_kcal:
+        type: integer
+      protein_g:
+        type: number
+    type: object
+  model.PrepDraftSizedTo:
+    properties:
+      carbs_g:
+        type: number
+      derived:
+        items:
+          type: string
+        type: array
+      energy_kcal:
+        type: integer
+      fat_g:
+        type: number
+      protein_g:
+        type: number
+    type: object
+  model.PrepDraftsOffer:
+    properties:
+      enabled:
+        type: boolean
+      limit:
+        type: integer
+      remaining_today:
+        type: integer
+      request:
+        type: boolean
+      resets_at:
+        type: string
+    type: object
+  model.PrepList:
+    properties:
+      drafts:
+        $ref: '#/definitions/model.PrepDraftsOffer'
+      finished:
+        items:
+          $ref: '#/definitions/model.PrepBatch'
+        type: array
+      ready:
+        items:
+          $ref: '#/definitions/model.PrepBatch'
+        type: array
+      shopping:
+        items:
+          $ref: '#/definitions/model.ShoppingLine'
+        type: array
+      to_cook:
+        items:
+          $ref: '#/definitions/model.PrepBatch'
+        type: array
+    type: object
+  model.PrepLogged:
+    properties:
+      batch:
+        $ref: '#/definitions/model.PrepBatch'
+      converted:
+        items:
+          $ref: '#/definitions/model.FoodEntry'
+        type: array
+      day:
+        $ref: '#/definitions/model.NutritionDay'
+      entries:
+        items:
+          $ref: '#/definitions/model.FoodEntry'
         type: array
     type: object
   model.Program:
@@ -2945,6 +3270,17 @@ definitions:
     required:
     - expected_revision
     - operation_key
+    type: object
+  model.ShoppingLine:
+    properties:
+      food:
+        $ref: '#/definitions/model.Food'
+      grams:
+        type: number
+      serving:
+        $ref: '#/definitions/model.Serving'
+      servings:
+        type: number
     type: object
   model.SportTarget:
     properties:
@@ -4717,6 +5053,57 @@ paths:
       summary: Log a saved meal to a day as one food entry per item, all or nothing
       tags:
       - nutrition
+  /api/v1/nutrition/days/{date}/prep-logs:
+    post:
+      description: Takes one off the batch's portions left, never below zero, and
+        marks a batch still to cook as cooked. Typed totals already on the day are
+        converted into one quick_add entry (converted).
+      parameters:
+      - description: Local calendar date YYYY-MM-DD
+        in: path
+        name: date
+        required: true
+        type: string
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: batch, optional section
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.LogPrepRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.PrepLogged'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Log one portion of a batch to a day as one food entry per item, all
+        or nothing
+      tags:
+      - nutrition
   /api/v1/nutrition/entries/{id}:
     delete:
       parameters:
@@ -5225,6 +5612,229 @@ paths:
       security:
       - BearerAuth: []
       summary: Read the athlete's saved plan
+      tags:
+      - nutrition
+  /api/v1/nutrition/prep:
+    get:
+      description: Item values and totals describe one portion at each food's current
+        facts; a batch stores none. The shopping list sums the batches still to cook.
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.PrepList'
+      security:
+      - BearerAuth: []
+      summary: 'The athlete''s prep list: batches to cook, ready, and finished, and
+        what to buy'
+      tags:
+      - nutrition
+  /api/v1/nutrition/prep/batches:
+    post:
+      description: The batch copies the meal's name, heading, and items, so later
+        changes to the meal do not change it.
+      parameters:
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: meal, portions, optional note
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.AddPrepBatchRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.PrepBatch'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Add a batch of 1 to 30 portions from a saved meal; it starts as to
+        cook
+      tags:
+      - nutrition
+  /api/v1/nutrition/prep/batches/{id}:
+    delete:
+      parameters:
+      - description: Batch id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Current revision
+        in: query
+        name: expected_revision
+        required: true
+        type: integer
+      - description: Operation key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Remove a batch; entries it logged stay on their days
+      tags:
+      - nutrition
+    put:
+      description: At least one of cooked, portions, portions_left, note; they apply
+        in that order. Days already logged do not change.
+      parameters:
+      - description: Batch id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Fields to change with expected_revision
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.ChangePrepBatchRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.PrepBatch'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Mark a batch cooked or not, change its portions, portions left, or
+        note
+      tags:
+      - nutrition
+  /api/v1/nutrition/prep/drafts:
+    post:
+      description: 'Claude chooses the foods and writes the words where the provider
+        is configured and the athlete is under the day''s limit; otherwise the service''s
+        own engine does, and fallback_reason says why. Every number is computed by
+        the service from food facts. Not idempotent: nothing is stored.'
+      parameters:
+      - description: days, sections, optional food choices, exclusions, request, variant
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.PrepDraftRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.PrepDraft'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: 'Build a prep draft from the daily target: one meal for each chosen
+        heading; stores nothing'
+      tags:
+      - nutrition
+  /api/v1/nutrition/prep/drafts/accept:
+    post:
+      description: A name already in use is saved as "name 2", "name 3", and so on.
+        Any refusal leaves nothing stored.
+      parameters:
+      - description: Equal to operation_key
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: meals with name, optional section, items, portions, optional
+          note
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.AcceptPrepDraftRequest'
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/model.AcceptedPrepDraft'
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: 'Save a draft as the athlete left it: one saved meal and one batch
+        to cook for each meal, all or nothing'
       tags:
       - nutrition
   /api/v1/nutrition/profile:

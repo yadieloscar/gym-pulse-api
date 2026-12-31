@@ -1,0 +1,267 @@
+openapi: 3.0.3
+info:
+  title: GymPulse Meal Prep Contract
+  version: 1.0.0
+  description: >-
+    Additive. Part 1 (the prep list, batches, prep logs) is API contract 1.31.0; part 3 (drafts and
+    accept) is 1.32.0 and is marked "part 3" below. Food, Serving, FoodEntry, NutritionDay, the
+    Section headings, MealItemInput, and SavedMeal are the shapes documented under "Food logging",
+    "Nutrition", and "Saved meals" in docs/CONTRACTS.md. Every mutation requires Idempotency-Key
+    equal to operation_key; a verbatim retry replays the first answer.
+paths:
+  /api/v1/nutrition/prep:
+    get:
+      summary: The athlete's prep list, the shopping list for what is still to cook, and what drafts offer
+      description: A 404 without an error code means a server older than contract 1.31.0.
+      responses:
+        '200': {description: 'Every list is [] when empty', content: {application/json: {schema: {$ref: '#/components/schemas/PrepList'}}}}
+  /api/v1/nutrition/prep/batches:
+    post:
+      summary: Add a batch from a saved meal; it starts as to cook and copies the meal's name, heading, and items
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meal, portions, operation_key]
+              properties:
+                meal: {type: object, required: [id], properties: {id: {type: string, format: uuid}}}
+                portions: {type: integer, minimum: 1, maximum: 30}
+                note: {type: string, maxLength: 600, nullable: true}
+                operation_key: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Batch'}}}}
+        '404': {description: Meal not owned or unknown (shared NOT_FOUND)}
+        '409': {description: 'PREP_BATCH_LIMIT_REACHED (details.limit 20) or IDEMPOTENCY_CONFLICT', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/nutrition/prep/batches/{id}:
+    put:
+      summary: Change a batch (mark cooked or not cooked, portions, portions left, note); logged days never change
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_revision, operation_key]
+              description: At least one of cooked, portions, portions_left, note. Fields apply in that order.
+              properties:
+                cooked: {type: boolean, description: 'true marks a batch that is to cook as cooked with every portion left; false puts a cooked or finished batch back to cook with every portion; the value the batch already has changes nothing'}
+                portions: {type: integer, minimum: 1, maximum: 30, description: 'only while to cook'}
+                portions_left: {type: integer, minimum: 0, maximum: 30, description: 'only while cooked; at most portions; 0 finishes the batch'}
+                note: {type: string, maxLength: 600, nullable: true, description: 'null or blank clears it'}
+                expected_revision: {type: integer, minimum: 1}
+                operation_key: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200': {description: Changed, content: {application/json: {schema: {$ref: '#/components/schemas/Batch'}}}}
+        '404': {description: Not owned or unknown (shared NOT_FOUND)}
+        '409': {description: 'REVISION_CONFLICT with the batch under resource, PREP_BATCH_LIMIT_REACHED when a finished batch would reopen past the limit, or IDEMPOTENCY_CONFLICT', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/ValidationError'}
+    delete:
+      summary: Remove a batch; entries it logged stay on their days
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: expected_revision, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '204': {description: 'Removed, or verbatim replay'}
+        '404': {description: Not owned or unknown}
+        '409': {description: 'REVISION_CONFLICT or IDEMPOTENCY_CONFLICT', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+  /api/v1/nutrition/days/{date}/prep-logs:
+    post:
+      summary: Log one portion of a batch to a day as one food entry per item and take one off the count, all or nothing
+      description: >-
+        Never refused because of the count or because the batch is still to cook: the count stops at
+        0 and a batch still to cook becomes cooked. Carries no expected_revision so it can be sent
+        from an offline queue; it advances the batch's revision.
+      parameters: [{name: date, in: path, required: true, schema: {type: string, format: date}, description: 'local calendar date, never after local today'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch, operation_key]
+              properties:
+                batch: {type: object, required: [id], properties: {id: {type: string, format: uuid}}}
+                section: {type: string, nullable: true, enum: [breakfast, lunch, dinner, snacks, null], description: "heading for every entry; absent or null uses the batch's"}
+                logged_at: {type: string, format: date-time, description: defaults to now}
+                operation_key: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '201':
+          description: Entries in item order, the day, any quick add made from typed totals, and the batch after the log
+          content: {application/json: {schema: {type: object, required: [entries, day, converted, batch], properties: {entries: {type: array, minItems: 1, maxItems: 20, items: {$ref: '#/components/schemas/FoodEntry'}}, day: {$ref: '#/components/schemas/NutritionDay'}, converted: {type: array, items: {$ref: '#/components/schemas/FoodEntry'}}, batch: {$ref: '#/components/schemas/Batch'}}}}}
+        '404': {description: Batch not owned or unknown (shared NOT_FOUND)}
+        '409': {description: IDEMPOTENCY_CONFLICT, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422': {$ref: '#/components/responses/ValidationError'}
+  /api/v1/nutrition/prep/drafts:
+    post:
+      summary: 'Part 3: build a prep draft from the daily target; stores nothing'
+      description: >-
+        Claude writes the draft where the provider is configured and the athlete is under the daily
+        limit; otherwise the service's own engine writes it and says why. Every number is computed
+        by the service from food facts. Not idempotent and needs no key: nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days, sections]
+              properties:
+                days: {type: integer, minimum: 1, maximum: 7}
+                sections: {type: array, minItems: 1, maxItems: 4, uniqueItems: true, items: {type: string, enum: [breakfast, lunch, dinner, snacks]}}
+                preferred_proteins: {type: array, maxItems: 20, items: {type: string}, description: 'selectable calculator food ids with role protein, as in PUT /nutrition/profile'}
+                preferred_carbs: {type: array, maxItems: 20, items: {type: string}, description: 'selectable calculator food ids with role carb'}
+                exclusions: {type: array, items: {type: string, enum: [rice, dairy, nuts, gluten, eggs, red_meat]}}
+                request: {type: string, maxLength: 200, description: 'the athlete''s own words; sent to the provider, never stored or logged; ignored when the engine writes the draft'}
+                variant: {type: integer, minimum: 0, maximum: 99, description: 'another draft from the same inputs'}
+      responses:
+        '200': {description: A draft, content: {application/json: {schema: {$ref: '#/components/schemas/Draft'}}}}
+        '422':
+          description: 'VALIDATION_ERROR; details.field is target (no daily target, none with calories, protein that leaves no calories, or a target no pantry meal comes near), exclusions (an unknown tag, or the allowed foods cannot reach the target), days, sections, request, preferred_proteins, preferred_carbs, or variant'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/v1/nutrition/prep/drafts/accept:
+    post:
+      summary: 'Part 3: save a draft as the athlete left it: one saved meal and one batch to cook per meal, all or nothing'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meals, operation_key]
+              properties:
+                meals:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [name, items, portions]
+                    properties:
+                      name: {type: string, minLength: 1, maxLength: 60, description: 'a name already in use is saved as "name 2", "name 3", ...'}
+                      section: {type: string, nullable: true, enum: [breakfast, lunch, dinner, snacks, null]}
+                      items: {type: array, minItems: 1, maxItems: 20, items: {type: object, description: MealItemInput}}
+                      portions: {type: integer, minimum: 1, maximum: 30}
+                      note: {type: string, maxLength: 600, nullable: true}
+                operation_key: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '201':
+          description: The meals and batches created, in request order
+          content: {application/json: {schema: {type: object, required: [meals, batches], properties: {meals: {type: array, items: {type: object, description: SavedMeal}}, batches: {type: array, items: {$ref: '#/components/schemas/Batch'}}}}}}
+        '409': {description: 'SAVED_MEAL_LIMIT_REACHED (details.limit 50), PREP_BATCH_LIMIT_REACHED (details.limit 20), or IDEMPOTENCY_CONFLICT; nothing is stored', content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '422':
+          description: 'VALIDATION_ERROR; details.field is operation_key, Idempotency-Key, or meals. With meals, details.meal is the zero-based meal at fault (absent when the list itself is wrong) and details.index the item when one item is the cause'
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+components:
+  responses:
+    ValidationError:
+      description: 'VALIDATION_ERROR; details.field is one of meal, batch, portions, portions_left, cooked, note, items, date, section, expected_revision, operation_key, Idempotency-Key. With field items, details.index is the zero-based item at fault.'
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  schemas:
+    Error:
+      type: object
+      required: [error, code]
+      properties: {error: {type: string}, code: {type: string}, details: {type: object}, resource: {type: object}}
+    Totals:
+      type: object
+      required: [energy_kcal, protein_g, carbs_g, fat_g]
+      properties: {energy_kcal: {type: integer}, protein_g: {type: number}, carbs_g: {type: number}, fat_g: {type: number}}
+    BatchItem:
+      type: object
+      required: [food, serving, amount, batch_amount, batch_grams, available]
+      properties:
+        food: {type: object, description: Food}
+        serving: {type: object, description: Serving}
+        amount: {type: number, description: one portion}
+        batch_amount: {type: number, description: amount x portions}
+        batch_grams: {type: number, description: serving grams x amount x portions}
+        available: {type: boolean, description: 'false when the food''s current facts cannot be shown; the four values are then omitted'}
+        energy_kcal: {type: integer}
+        protein_g: {type: number}
+        carbs_g: {type: number}
+        fat_g: {type: number}
+    Batch:
+      type: object
+      required: [id, name, section, state, portions, portions_left, cooked_at, finished_at, note, source_meal_id, items, totals, revision, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        section: {type: string, nullable: true, enum: [breakfast, lunch, dinner, snacks, null]}
+        state: {type: string, enum: [to_cook, ready, finished]}
+        portions: {type: integer, minimum: 1, maximum: 30}
+        portions_left: {type: integer, minimum: 0, maximum: 30}
+        cooked_at: {type: string, format: date-time, nullable: true}
+        finished_at: {type: string, format: date-time, nullable: true}
+        note: {type: string, nullable: true}
+        source_meal_id: {type: string, format: uuid, nullable: true, description: the saved meal it was added from while that meal exists}
+        items: {type: array, minItems: 1, maxItems: 20, items: {$ref: '#/components/schemas/BatchItem'}}
+        totals: {allOf: [{$ref: '#/components/schemas/Totals'}], nullable: true, description: 'one portion at current food facts; null when any item is unavailable'}
+        revision: {type: integer, minimum: 1, description: advances on every change and on every portion logged}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ShoppingLine:
+      type: object
+      required: [food, grams]
+      properties:
+        food: {type: object, description: Food}
+        grams: {type: number, description: 'sum over batches to cook of serving grams x amount x portions, one decimal'}
+        serving: {type: object, description: 'Serving; present only when every item of this food uses the same serving'}
+        servings: {type: number, description: 'sum of amount x portions, two decimals; present with serving'}
+    DraftsOffer:
+      type: object
+      required: [enabled, request, limit, remaining_today, resets_at]
+      properties:
+        enabled: {type: boolean, description: 'false in 1.31.0; true from 1.32.0'}
+        request: {type: boolean, description: 'true when a request in words will be used by the next draft: a provider is configured and today''s limit is not reached'}
+        limit: {type: integer, description: 'Claude-written drafts per local day; 0 when the engine is the only writer'}
+        remaining_today: {type: integer, description: '0 when the engine is the only writer'}
+        resets_at: {type: string, format: date-time, nullable: true, description: 'start of the athlete''s next local day; present only when a provider is configured and remaining_today is 0'}
+    PrepList:
+      type: object
+      required: [to_cook, ready, finished, shopping, drafts]
+      properties:
+        to_cook: {type: array, items: {$ref: '#/components/schemas/Batch'}, description: oldest first}
+        ready: {type: array, items: {$ref: '#/components/schemas/Batch'}, description: oldest first}
+        finished: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/Batch'}, description: most recently finished first}
+        shopping: {type: array, items: {$ref: '#/components/schemas/ShoppingLine'}, description: by food name}
+        drafts: {$ref: '#/components/schemas/DraftsOffer'}
+    DraftMeal:
+      type: object
+      required: [section, name, portions, note, items, totals, share]
+      properties:
+        section: {type: string, enum: [breakfast, lunch, dinner, snacks]}
+        name: {type: string, maxLength: 60}
+        portions: {type: integer, description: equals days}
+        note: {type: string, nullable: true, maxLength: 600, description: 'how to cook and keep it; never a nutrition number'}
+        items: {type: array, minItems: 1, maxItems: 20, items: {type: object, description: 'food (a catalog Food), serving, amount for one portion, and the four values'}}
+        totals: {$ref: '#/components/schemas/Totals'}
+        share: {type: object, required: [energy_kcal, protein_g], properties: {energy_kcal: {type: integer}, protein_g: {type: number}}, description: this meal's share of the daily target; totals are within one tenth of it}
+    Draft:
+      type: object
+      required: [written_by, fallback_reason, request_used, days, reason, sized_to, day, meals, unfilled, shopping, drafts]
+      properties:
+        written_by: {type: string, enum: [claude, engine], description: 'claude when at least one meal is the provider''s'}
+        fallback_reason: {type: string, nullable: true, enum: [not_configured, unavailable, limit_reached, null]}
+        request_used: {type: boolean}
+        days: {type: integer}
+        reason: {type: string, nullable: true, maxLength: 300}
+        sized_to:
+          type: object
+          required: [energy_kcal, protein_g, carbs_g, fat_g, derived]
+          properties:
+            energy_kcal: {type: integer}
+            protein_g: {type: number}
+            carbs_g: {type: number}
+            fat_g: {type: number}
+            derived: {type: array, items: {type: string, enum: [carbs_g, fat_g]}, description: macros the daily target did not carry, filled for sizing only}
+        day: {allOf: [{$ref: '#/components/schemas/Totals'}], description: what one day of the draft's meals gives}
+        meals: {type: array, minItems: 1, maxItems: 4, items: {$ref: '#/components/schemas/DraftMeal'}, description: 'in heading order; a claude draft may hold an engine meal (note null) for a heading whose proposed meal was unusable'}
+        unfilled: {type: array, items: {type: string, enum: [breakfast, lunch, dinner, snacks]}, description: 'requested headings no writer could fill within the tolerance; [] normally (added while building part 3)'}
+        shopping: {type: array, items: {$ref: '#/components/schemas/ShoppingLine'}}
+        drafts: {$ref: '#/components/schemas/DraftsOffer'}
+    FoodEntry: {type: object, description: 'FoodEntry as documented under Food logging; kind is always food'}
+    NutritionDay: {type: object, description: NutritionDay as documented under Nutrition}

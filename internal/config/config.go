@@ -49,6 +49,19 @@ const (
 	DefaultProgramGenerationTimeout    = 45 * time.Second
 )
 
+// Defaults for prep drafts; see docs/CONTRACTS.md "Meal prep".
+const (
+	// PrepDraftProviderClaude has Claude write prep drafts and needs
+	// ANTHROPIC_API_KEY; PrepDraftProviderEngine, the default, has the
+	// service's own engine write every draft.
+	PrepDraftProviderClaude = "claude"
+	PrepDraftProviderEngine = "engine"
+
+	DefaultPrepDraftModel      = "claude-opus-5-6"
+	DefaultPrepDraftDailyLimit = 10
+	DefaultPrepDraftTimeout    = 30 * time.Second
+)
+
 // Config holds the application configuration.
 type Config struct {
 	Port            string
@@ -91,7 +104,18 @@ type Config struct {
 	ProgramGenerationModel            string
 	ProgramGenerationDailyLimit       int
 	ProgramGenerationTimeout          time.Duration
-	AllowedOrigins                    []string
+	// PrepDraftProvider is the effective writer of prep drafts: "claude" when
+	// it was asked for by name and a key is present, otherwise "engine".
+	PrepDraftProvider string
+	// PrepDraftProviderFallback is true when "claude" was asked for without a
+	// key; main logs it.
+	PrepDraftProviderFallback bool
+	PrepDraftModel            string
+	// PrepDraftDailyLimit is how many Claude-written drafts an athlete may
+	// ask for in a local day; past it the engine writes the draft.
+	PrepDraftDailyLimit int
+	PrepDraftTimeout    time.Duration
+	AllowedOrigins      []string
 	// AllowedUserIDs, when non-empty, limits every authenticated route to
 	// these Supabase user ids; anyone else gets 403. Empty allows every
 	// verified user. It keeps a pre-launch deployment private to its owner.
@@ -266,6 +290,31 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	// The engine writes prep drafts unless Claude is asked for by name and a
+	// key is set. A key alone turns nothing on: the same key may be there for
+	// program generation.
+	prepRequested := strings.ToLower(strings.TrimSpace(os.Getenv("PREP_DRAFT_PROVIDER")))
+	if prepRequested != "" && prepRequested != PrepDraftProviderClaude && prepRequested != PrepDraftProviderEngine {
+		return nil, errInvalidPrepDraftProvider
+	}
+	prepProvider := PrepDraftProviderEngine
+	if anthropicKey != "" && prepRequested == PrepDraftProviderClaude {
+		prepProvider = PrepDraftProviderClaude
+	}
+	prepFallback := prepRequested == PrepDraftProviderClaude && anthropicKey == ""
+	prepModel := strings.TrimSpace(os.Getenv("PREP_DRAFT_MODEL"))
+	if prepModel == "" {
+		prepModel = DefaultPrepDraftModel
+	}
+	prepLimit, err := positiveInt32Env("PREP_DRAFT_DAILY_LIMIT", DefaultPrepDraftDailyLimit)
+	if err != nil {
+		return nil, err
+	}
+	prepTimeout, err := positiveDurationEnv("PREP_DRAFT_TIMEOUT", DefaultPrepDraftTimeout)
+	if err != nil {
+		return nil, err
+	}
+
 	maxConns, err := positiveInt32Env("DATABASE_MAX_CONNS", 10)
 	if err != nil {
 		return nil, err
@@ -322,6 +371,11 @@ func Load() (*Config, error) {
 		ProgramGenerationModel:            generationModel,
 		ProgramGenerationDailyLimit:       int(generationLimit),
 		ProgramGenerationTimeout:          generationTimeout,
+		PrepDraftProvider:                 prepProvider,
+		PrepDraftProviderFallback:         prepFallback,
+		PrepDraftModel:                    prepModel,
+		PrepDraftDailyLimit:               int(prepLimit),
+		PrepDraftTimeout:                  prepTimeout,
 		AllowedOrigins:                    origins,
 		AllowedUserIDs:                    allowedUserIDs,
 		Environment:                       env,
@@ -336,6 +390,13 @@ func Load() (*Config, error) {
 }
 
 var errInvalidGenerationProvider = errors.New("PROGRAM_GENERATION_PROVIDER must be \"rules\" or \"model\"")
+
+var errInvalidPrepDraftProvider = errors.New("PREP_DRAFT_PROVIDER must be \"claude\" or \"engine\"")
+
+// PrepDraftUsesClaude reports whether the Anthropic adapter writes prep drafts.
+func (c *Config) PrepDraftUsesClaude() bool {
+	return c.PrepDraftProvider == PrepDraftProviderClaude
+}
 
 // ProgramGenerationUsesModel reports whether the Anthropic adapter serves drafts.
 func (c *Config) ProgramGenerationUsesModel() bool {

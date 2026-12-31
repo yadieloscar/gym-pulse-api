@@ -53,6 +53,7 @@ func (r *exportDAO) Export(ctx context.Context, userID uuid.UUID, exportedAt tim
 		readExportFoodEntries,
 		readExportOwnFoods,
 		readExportSavedMeals,
+		readExportPrepBatches,
 		readExportCalculatorProfile,
 		readExportKneeKitDays,
 		readExportExerciseNotes,
@@ -466,6 +467,50 @@ func readExportSavedMeals(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out 
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("reading export saved meals: %w", err)
+	}
+	return nil
+}
+
+func readExportPrepBatches(ctx context.Context, tx pgx.Tx, userID uuid.UUID, out *model.DataExport) error {
+	rows, err := tx.Query(ctx, `
+		SELECT b.id, b.name, b.section, b.portions, b.portions_left, b.cooked_at, b.finished_at, b.note, b.created_at,
+			COALESCE(uf.name, fc.name), i.serving_label, i.serving_g, i.amount
+		FROM prep_batches b
+		JOIN prep_batch_items i ON i.batch_id = b.id
+		LEFT JOIN user_foods uf ON uf.id = i.user_food_id AND uf.user_id = b.user_id
+		LEFT JOIN food_catalog fc ON fc.id = i.catalog_food_id
+		WHERE b.user_id=$1
+		ORDER BY b.created_at, b.id, i.position`, userID)
+	if err != nil {
+		return fmt.Errorf("querying export prep batches: %w", err)
+	}
+	defer rows.Close()
+	var current uuid.UUID
+	for rows.Next() {
+		var batchID uuid.UUID
+		var batch model.ExportPrepBatch
+		var foodName *string
+		var item model.ExportSavedMealItem
+		if err := rows.Scan(&batchID, &batch.Name, &batch.Section, &batch.Portions, &batch.PortionsLeft, &batch.CookedAt, &batch.FinishedAt, &batch.Note, &batch.CreatedAt,
+			&foodName, &item.ServingLabel, &item.ServingG, &item.Amount); err != nil {
+			return fmt.Errorf("scanning export prep batches: %w", err)
+		}
+		if foodName != nil {
+			item.FoodName = *foodName
+		}
+		batches := out.Nutrition.PrepBatches
+		if len(batches) == 0 || batchID != current {
+			batch.State = string(model.PrepState(batch.CookedAt, batch.PortionsLeft))
+			batch.Items = []model.ExportSavedMealItem{}
+			batches = append(batches, batch)
+			current = batchID
+		}
+		last := &batches[len(batches)-1]
+		last.Items = append(last.Items, item)
+		out.Nutrition.PrepBatches = batches
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading export prep batches: %w", err)
 	}
 	return nil
 }

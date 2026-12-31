@@ -44,6 +44,9 @@ func handleServiceError(w http.ResponseWriter, err error) {
 	var validation *model.ValidationError
 	if errors.As(err, &validation) {
 		details := map[string]any{"field": validation.Field}
+		if validation.Meal != nil {
+			details["meal"] = *validation.Meal
+		}
 		if validation.Index != nil {
 			details["index"] = *validation.Index
 		}
@@ -54,6 +57,12 @@ func handleServiceError(w http.ResponseWriter, err error) {
 	var mealLimit *model.SavedMealLimitError
 	if errors.As(err, &mealLimit) {
 		writeError(w, http.StatusConflict, mealLimit.Error(), "SAVED_MEAL_LIMIT_REACHED", map[string]int{"limit": mealLimit.Limit})
+		return
+	}
+
+	var batchLimit *model.PrepBatchLimitError
+	if errors.As(err, &batchLimit) {
+		writeError(w, http.StatusConflict, batchLimit.Error(), "PREP_BATCH_LIMIT_REACHED", map[string]int{"limit": batchLimit.Limit})
 		return
 	}
 
