@@ -67,31 +67,31 @@ delivery and is contract 1.31.0. Part 3 (phases 9 to 13) is a second delivery an
 ## Phase 9: Part 3 foundations
 
 - [ ] T027 Decide the pantry with the owner's key available: check each added USDA food against FoodData Central, record FDC ids, roles, tags, units, and steps in `internal/nutritionplan/pantry.go` with a test that every pantry food has a role and positive densities
-- [ ] T028 Create the migration for `prep_draft_generations` with the security block; document it; update the security test expectations
-- [ ] T029 [P] Add `BuildPrepMeals` (chosen headings, day target, variant) and `SizeFoods` (a food list to a meal target, two factors, bounds, steps) in `internal/nutritionplan/prep.go` with the matrix test of quickstart FR-023; the calculator's existing tests must pass unchanged
-- [ ] T030 [P] Add configuration `PREP_DRAFT_PROVIDER`, `PREP_DRAFT_MODEL`, `PREP_DRAFT_DAILY_LIMIT`, `PREP_DRAFT_TIMEOUT` in `internal/config/config.go` with tests; `.env.example`
+- [x] T028 Create the migration for `prep_draft_generations` with the security block; document it; update the security test expectations
+- [x] T029 [P] Add `BuildPrepMeals` (chosen headings, day target, variant) and `SizeFoods` (a food list to a meal target, two factors, bounds, steps) in `internal/nutritionplan/prep.go` with the matrix test of quickstart FR-023; the calculator's existing tests must pass unchanged
+- [x] T030 [P] Add configuration `PREP_DRAFT_PROVIDER`, `PREP_DRAFT_MODEL`, `PREP_DRAFT_DAILY_LIMIT`, `PREP_DRAFT_TIMEOUT` in `internal/config/config.go` with tests; `.env.example`
 
 ## Phase 10: User Story 6 - Ask for a draft (P1)
 
-- [ ] T031 [P] [US6] Service tests with a fake writer: validation, no target, sizing targets with derived macros, engine answer with no key, exclusions that cannot reach the target
-- [ ] T032 [US6] Implement the draft service in `internal/service/prep_draft.go`: target read, sizing targets, engine draft, shopping list, `drafts` offer
-- [ ] T033 [US6] Handler and route `POST /nutrition/prep/drafts`; `drafts.enabled` true on the prep read
+- [x] T031 [P] [US6] Service tests with a fake writer: validation, no target, sizing targets with derived macros, engine answer with no key, exclusions that cannot reach the target
+- [x] T032 [US6] Implement the draft service in `internal/service/prep_draft_svc.go` (with `prep_draft_writer.go`): target read, sizing targets, engine draft, shopping list, `drafts` offer
+- [x] T033 [US6] Handler and route `POST /nutrition/prep/drafts`; `drafts.enabled` true on the prep read
 
 ## Phase 11: User Story 8 - Ask in my own words (P1)
 
-- [ ] T034 [P] [US8] Provider-boundary test on the pure request builder (what is sent, what never is) and adapter tests for each stop reason and failure in `internal/service/prep_draft_anthropic_test.go`
-- [ ] T035 [US8] Implement the request builder and Anthropic adapter in `internal/service/prep_draft_anthropic.go` (cached system block with the pantry, structured output with enums, effort set, stop reason read first)
-- [ ] T036 [US8] Implement the Claude path in the service: ledger reservation and settle in `internal/dao/prep_draft_dao.go`, the check and sizing of a Claude-written meal, the text screen, per-heading and whole-draft fallback, `fallback_reason`, `resets_at`; log capture test that no request text is logged
+- [x] T034 [P] [US8] Provider-boundary test on the pure request builder (what is sent, what never is) and adapter tests for each stop reason and failure in `internal/service/prep_draft_anthropic_test.go`
+- [x] T035 [US8] Implement the request builder and Anthropic adapter in `internal/service/prep_draft_anthropic.go` (cached system block with the pantry, structured output with enums, effort set, stop reason read first)
+- [x] T036 [US8] Implement the Claude path in the service: ledger reservation and settle in `internal/dao/prep_draft_dao.go`, the check and sizing of a Claude-written meal, the text screen, per-heading and whole-draft fallback, `fallback_reason`, `resets_at`; log capture test that no request text is logged
 
 ## Phase 12: User Story 7 - Use the draft (P1)
 
-- [ ] T037 [P] [US7] Service and handler tests for accept: shapes, limits, `details.meal` and `details.index`, replay
-- [ ] T038 [US7] Implement the accept transaction in the DAO on the saved-meal create steps (free names, both limits, all or nothing), the service, the handler, and the route; integration tests
+- [x] T037 [P] [US7] Service and handler tests for accept: shapes, limits, `details.meal` and `details.index`, replay
+- [x] T038 [US7] Implement the accept transaction in the DAO on the saved-meal create steps (free names, both limits, all or nothing), the service, the handler, and the route; integration tests
 
 ## Phase 13: Verification (part 3)
 
-- [ ] T039 Document drafts and accept as contract 1.32.0 in `docs/CONTRACTS.md`; smoke step with the engine provider; deletion and export coverage for `prep_draft_generations`
-- [ ] T040 Run the gate, smoke, and integration suites; record results
+- [x] T039 Document drafts and accept as contract 1.32.0 in `docs/CONTRACTS.md`; smoke step with the engine provider; deletion and export coverage for `prep_draft_generations`
+- [x] T040 Run the gate, smoke, and integration suites; record results
 - [ ] T041 With the owner's agreement on the spend, run a measured set of drafts against the provider (cost, latency, cache reads, fallback rate) and record it; recheck research D12 against the live Claude API documentation
 
 ## Verification record
@@ -122,6 +122,34 @@ Not run, and why:
 - The `container-scan` CI job (the gate does not run it).
 - The food search steps of the smoke script reach Open Food Facts, which this network refuses; those
   steps already tolerate an unreachable source and passed.
+
+### Part 3 (contract 1.32.0), run 2026-12-31 in a cloud session
+
+Same tools and local database as part 1. No request was sent to the model provider: every provider
+test runs against a local fixture server, and no API key was present.
+
+| Check | Command | Result |
+|---|---|---|
+| Baseline before any code | `go build ./...`, `go test ./...` | Pass |
+| Migration applies | `ENVIRONMENT=test go run ./cmd/migrate` | `migrations complete version=65` |
+| Unit, handler, router, static DAO, migration lint | `go test ./... -count=1` | Pass |
+| Coverage of the service package | `go test -coverprofile ./internal/service` | 92.8% of statements (target above 90%) |
+| Engine matrix (FR-023) | `go test ./internal/nutritionplan` | Pass: more than 10,000 meals, none unfilled, each within a tenth of its share |
+| Provider boundary (FR-027) | `TestPrepDraftBriefHoldsNothingAboutTheAthlete`, `TestBuildPrepDraftRequestSendsOnlyTheBrief` | Pass: the request holds the model, the fixed system block and schema, and one user turn built from the brief |
+| The request in words is never logged | `TestTheRequestInWordsIsNeverLogged`, `TestAnthropicPrepDraftWriterTreatsEveryFailureAsUnavailable` | Pass. The second test found a real leak while it was written: an unrecognised stop reason was logged as the provider sent it. It is now logged as `other` |
+| PostgreSQL integration, both packages | `go test -p 1 -race -tags=integration ./internal/dao ./internal/dbmigrate -count=1` | Pass (9 new tests in `prep_draft_integration_test.go`: the ledger's limit, counting rule, concurrency, constraints and deletion; accept's batches, name numbering, replay, all-or-nothing, and both limits) |
+| Database design drift | `./scripts/validate-database-design.sh` | Pass: 52 tables, 557 columns, 64 named indexes |
+| Live security check | `./scripts/validate-supabase-security.sh` | Pass |
+| Wire-level smoke | `./scripts/smoke.sh` against a local API started with CI's smoke settings | 64 passed, 0 failed (step 13k3 is prep drafts, with the engine as the writer) |
+| Full gate on the commit | `./scripts/gate.sh` | See the commit's gate record |
+
+Not run, and why:
+
+- **T027, the pantry**: not grown. It needs FoodData Central and the service's key.
+- **T041, a measured run against the provider**: needs the owner's agreement on the spend and a
+  key. Until then cost, latency, cache reads, and how often the 30-second deadline falls back to
+  the engine are unmeasured, and no Claude-written draft has been produced by the real provider.
+- `./scripts/smoke-toggle.sh` and the `container-scan` job: no Docker daemon in this session.
 
 ### Analyze stage, part 1
 

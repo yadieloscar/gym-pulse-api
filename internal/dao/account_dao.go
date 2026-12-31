@@ -46,6 +46,7 @@ func (r *accountDAO) DeleteUserData(ctx context.Context, userID uuid.UUID) error
 		`DELETE FROM knee_kit_days WHERE user_id = $1`,
 		`DELETE FROM health_exports WHERE user_id = $1`,
 		`DELETE FROM program_generations WHERE user_id = $1`,
+		`DELETE FROM prep_draft_generations WHERE user_id = $1`,
 		`DELETE FROM food_entries WHERE user_id = $1`,
 		`DELETE FROM prep_batches WHERE user_id = $1`,
 		`DELETE FROM saved_meals WHERE user_id = $1`,

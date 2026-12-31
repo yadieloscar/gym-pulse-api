@@ -38,6 +38,9 @@ type ValidationError struct {
 	// Index is the zero-based position of the list item at fault, when one
 	// item of a list field is the cause.
 	Index *int
+	// Meal is the zero-based position of the meal at fault in a request
+	// that carries several meals; Index then names the item inside it.
+	Meal *int
 }
 
 func (e *ValidationError) Error() string { return e.Message }

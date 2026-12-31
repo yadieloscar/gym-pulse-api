@@ -160,7 +160,7 @@ migrations/065_create_prep_draft_generations.{up,down}.sql
 internal/
 ├── nutritionplan/prep.go (+ test)                    # meals for chosen headings; size a food list to a meal
 ├── nutritionplan/pantry.go (+ test)                  # the foods a draft may use
-├── service/prep_draft.go (+ test)                    # PrepDraftWriter interface, check, fallback, text screen
+├── service/prep_draft_svc.go, prep_draft_writer.go (+ tests)                  # PrepDraftWriter interface, check, fallback, text screen
 ├── service/prep_draft_anthropic.go (+ test)          # request builder and adapter
 ├── dao/prep_draft_dao.go (+ integration test)        # generation ledger; accept transaction
 ├── dao/saved_meal_dao.go                             # create body as a transaction-level helper

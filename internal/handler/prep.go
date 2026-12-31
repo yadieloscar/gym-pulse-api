@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -10,12 +11,25 @@ import (
 	"github.com/gym-pulse/gym-pulse-api/internal/service"
 )
 
-// PrepHandler serves an athlete's prep list under /api/v1/nutrition. See
-// docs/CONTRACTS.md "Meal prep".
-type PrepHandler struct{ svc service.PrepService }
+// PrepHandler serves an athlete's prep list and prep drafts under
+// /api/v1/nutrition. See docs/CONTRACTS.md "Meal prep".
+type PrepHandler struct {
+	svc    service.PrepService
+	drafts service.PrepDraftService
+	// draftTimeout is the provider deadline for one draft; the response
+	// write deadline is extended past it for that route only.
+	draftTimeout time.Duration
+}
 
 func NewPrepHandler(svc service.PrepService) *PrepHandler {
 	return &PrepHandler{svc: svc}
+}
+
+// WithDrafts gives the handler the service behind the draft routes and the
+// provider deadline one draft may take.
+func (h *PrepHandler) WithDrafts(drafts service.PrepDraftService, timeout time.Duration) *PrepHandler {
+	h.drafts, h.draftTimeout = drafts, timeout
+	return h
 }
 
 // List godoc
@@ -125,4 +139,53 @@ func (h *PrepHandler) Log(w http.ResponseWriter, r *http.Request) {
 	}
 	logged, _, err := h.svc.LogPortion(r.Context(), middleware.MustGetUserID(r.Context()), chi.URLParam(r, "date"), req)
 	respond(w, logged, err, http.StatusCreated)
+}
+
+// Draft godoc
+// @Summary     Build a prep draft from the daily target: one meal for each chosen heading; stores nothing
+// @Description Claude chooses the foods and writes the words where the provider is configured and the athlete is under the day's limit; otherwise the service's own engine does, and fallback_reason says why. Every number is computed by the service from food facts. Not idempotent: nothing is stored.
+// @Tags        nutrition
+// @Param       body body model.PrepDraftRequest true "days, sections, optional food choices, exclusions, request, variant"
+// @Success     200 {object} model.PrepDraft
+// @Failure     422 {object} map[string]string
+// @Security    BearerAuth
+// @Router      /api/v1/nutrition/prep/drafts [post]
+func (h *PrepHandler) Draft(w http.ResponseWriter, r *http.Request) {
+	if h.drafts == nil {
+		handleServiceError(w, &model.NotFoundError{Message: "prep drafts are not available"})
+		return
+	}
+	var req model.PrepDraftRequest
+	if !decodeMutation(w, r, &req, "") {
+		return
+	}
+	// Recorders and some middleware do not support deadlines; the server's
+	// own timeout then applies.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(h.draftTimeout + writeDeadlineMargin))
+	draft, err := h.drafts.Draft(r.Context(), middleware.MustGetUserID(r.Context()), req)
+	respond(w, draft, err, http.StatusOK)
+}
+
+// AcceptDraft godoc
+// @Summary     Save a draft as the athlete left it: one saved meal and one batch to cook for each meal, all or nothing
+// @Description A name already in use is saved as "name 2", "name 3", and so on. Any refusal leaves nothing stored.
+// @Tags        nutrition
+// @Param       Idempotency-Key header string true "Equal to operation_key"
+// @Param       body body model.AcceptPrepDraftRequest true "meals with name, optional section, items, portions, optional note"
+// @Success     201 {object} model.AcceptedPrepDraft
+// @Failure     409 {object} map[string]string
+// @Failure     422 {object} map[string]string
+// @Security    BearerAuth
+// @Router      /api/v1/nutrition/prep/drafts/accept [post]
+func (h *PrepHandler) AcceptDraft(w http.ResponseWriter, r *http.Request) {
+	if h.drafts == nil {
+		handleServiceError(w, &model.NotFoundError{Message: "prep drafts are not available"})
+		return
+	}
+	var req model.AcceptPrepDraftRequest
+	if !decodeMutation(w, r, &req, "") || !matchIdempotencyKey(w, r, req.OperationKey) {
+		return
+	}
+	accepted, err := h.drafts.Accept(r.Context(), middleware.MustGetUserID(r.Context()), req)
+	respond(w, accepted, err, http.StatusCreated)
 }

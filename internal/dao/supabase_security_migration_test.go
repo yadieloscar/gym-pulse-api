@@ -45,8 +45,8 @@ func TestSupabaseSecurityMigrationProtectsEveryPublicApplicationTable(t *testing
 		}
 	}
 
-	if len(publicTables) != 50 {
-		t.Fatalf("found %d public application tables, want 50: %v", len(publicTables), publicTables)
+	if len(publicTables) != 51 {
+		t.Fatalf("found %d public application tables, want 51: %v", len(publicTables), publicTables)
 	}
 	// Migration 044's helper enables RLS and provisions the runtime role in one
 	// call, so a table secured through it satisfies both checks below.

@@ -24,14 +24,22 @@ type PrepService interface {
 	LogPortion(ctx context.Context, userID uuid.UUID, date string, req model.LogPrepRequest) (*model.PrepLogged, model.PrepOutcome, error)
 }
 
+// PrepDraftOffers says what prep drafts an athlete can ask for today.
+type PrepDraftOffers interface {
+	Offer(ctx context.Context, userID uuid.UUID) (model.PrepDraftsOffer, error)
+}
+
 type prepService struct {
 	prep     dao.PrepDAO
 	profiles dao.TrainingProfileDAO
+	drafts   PrepDraftOffers // nil on a server that builds no drafts
 	now      func() time.Time
 }
 
-func NewPrepService(prep dao.PrepDAO, profiles dao.TrainingProfileDAO) PrepService {
-	return &prepService{prep: prep, profiles: profiles, now: time.Now}
+// NewPrepService wires the prep list. drafts is nil on a server that builds
+// no drafts; the list then says drafts are not offered.
+func NewPrepService(prep dao.PrepDAO, profiles dao.TrainingProfileDAO, drafts PrepDraftOffers) PrepService {
+	return &prepService{prep: prep, profiles: profiles, drafts: drafts, now: time.Now}
 }
 
 func (s *prepService) ListPrep(ctx context.Context, userID uuid.UUID) (*model.PrepList, error) {
@@ -39,8 +47,15 @@ func (s *prepService) ListPrep(ctx context.Context, userID uuid.UUID) (*model.Pr
 	if err != nil {
 		return nil, err
 	}
-	// Drafts stays the zero value: this server builds none.
-	return model.NewPrepList(open, finished), nil
+	list := model.NewPrepList(open, finished)
+	if s.drafts == nil {
+		// Drafts stays the zero value: this server builds none.
+		return list, nil
+	}
+	if list.Drafts, err = s.drafts.Offer(ctx, userID); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 func (s *prepService) AddBatch(ctx context.Context, userID uuid.UUID, req model.AddPrepBatchRequest) (*model.PrepBatch, model.PrepOutcome, error) {

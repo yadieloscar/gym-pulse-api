@@ -227,6 +227,59 @@ reasons, caching, prices) come from the Claude API reference bundled with the ag
 - **Rationale**: Each part ships alone (spec Rollout), and the app gates part 3 on
   `drafts.enabled`.
 
+## As built: part 3 (contract 1.32.0)
+
+Where the code differs from a decision above, this section is what shipped.
+
+- **D8 (engine)**: `BuildPrepMeals` and `SizeFoods` in `internal/nutritionplan/prep.go`. The
+  engine works on food facts rounded to one decimal, the precision the food catalog stores, so its
+  values are the values the athlete later logs. `variant` starts the search at another
+  protein-and-carbohydrate pair; the app can tell when variants repeat by comparing drafts, so no
+  `variant_exhausted` field exists. A matrix test builds more than 10,000 meals (every goal, three
+  body sizes, hand-set targets, every subset of headings, every exclusion set, three variants) and
+  every one lands within a tenth of its share.
+- **D9 (sizing)**: as decided, with the cases spelled out: both macros given are scaled together
+  to the calories the protein leaves; one given keeps its value (capped at what the calories
+  allow) and the other takes the rest; neither given takes fat from the saved calculated plan, or
+  30% of calories, then carbohydrate from the rest. `sized_to.derived` names what was filled in.
+- **D10 (pantry)**: the pantry is the calculator's 18 foods. It has **not** been grown (T027):
+  that needs each added food checked against FoodData Central with the service's key, which this
+  session cannot reach, and no value may be invented. `internal/nutritionplan/pantry.go` holds the
+  empty list of additions. Until it grows, a Claude-written draft differs from the engine's mainly
+  in combinations, names, and the cooking note. "Grow the pantry before part 3" therefore means
+  before part 3 is released, not before it is built.
+- **D11 (Claude proposes, the service sizes)**: a proposed meal may hold 1 to 20 foods (the rules
+  ask for 2 to 6). A meal that names a food outside the pantry, an excluded food, a food twice, or
+  a weight of zero is **not repaired**: the whole meal is dropped and the engine writes that
+  heading. The engine's draft is worked out first on every request; when it can fill no heading
+  the request is refused (`target`, or `exclusions` when exclusions were sent) and the provider is
+  never called. A heading neither writer can fill is listed in the additive field `unfilled`.
+  Text screen: `reason`, `note`, and `name` are dropped when they hold a link or a nutrition
+  number (a figure with kcal, calories, kJ, or grams of a macro or fibre; a macro or energy word
+  followed by a figure; a percentage beside "calories", "target", "protein", and the like). A
+  name is refused, not cut, past 60 characters, and the engine's name stands in. A note or reason
+  past its limit ends at the last full sentence that fits.
+- **D12 (the request)**: the JSON schema is the same for every request (all four headings and
+  every pantry id as enums), not narrowed to the requested headings, so the cached prefix (system
+  block and schema) is byte-identical across athletes and requests. The service ignores meals for
+  headings that were not asked for. `fallbacks: "default"` with the
+  `server-side-fallback-2026-07-01` beta is sent: SDK `v1.84.0` supports it, so no upgrade was
+  needed. Thinking is left to the model (it cannot be turned off on the default model). One
+  retry. A stop reason or model id the service does not recognise is logged as `other`, so
+  nothing a response carries is logged raw.
+- **D13 (the limit)**: a draft counts only when at least one of its meals is Claude's. With the
+  engine as the only writer the offer is `{enabled: true, request: false, limit: 0,
+  remaining_today: 0, resets_at: null}`.
+- **Rate limit (added while building)**: `POST /nutrition/prep/drafts` allows 12 requests per
+  athlete per minute. A failed provider call does not count against the day, so without this a
+  client retrying through an outage could keep spending on calls that time out.
+- **D14 (accept)**: `internal/dao/prep_accept_dao.go` reuses the saved-meal item resolution and
+  insert helpers and the batch copy statement; it does not call the create route's transaction.
+  A name is tried as given and then with " 2" to " 99".
+- **Known tuning risk**: effort `medium` under a 30-second deadline may time out often and fall
+  back to the engine. `PREP_DRAFT_TIMEOUT` and `PREP_DRAFT_MODEL` are settings; only the measured
+  run (T041) can say what they should be.
+
 ## Open items for the owner
 
 - **Privacy text**: the app's published privacy page does not name an AI provider. Before Claude

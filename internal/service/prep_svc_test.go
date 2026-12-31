@@ -66,7 +66,7 @@ func validAddBatch() model.AddPrepBatchRequest {
 }
 
 func TestNewPrepServiceUsesTheClock(t *testing.T) {
-	svc, ok := NewPrepService(&fakePrepDAO{}, &fakeProfileDAO{tz: "UTC"}).(*prepService)
+	svc, ok := NewPrepService(&fakePrepDAO{}, &fakeProfileDAO{tz: "UTC"}, nil).(*prepService)
 	if !ok || svc.now == nil {
 		t.Fatal("the service is built with a clock")
 	}

@@ -24,6 +24,8 @@
 #  17. a log takes an Apple Health session, stands for its import, and is deleted (contract 1.26.0)
 #  16. a second user gets 404 or a refusal on the first user's resources, which stay
 #      unchanged (needs OTHER_USER_ID seeded in auth.users)
+#  19. prep drafts are built by the engine, sized to the target, and accepted as meals with
+#      batches in one step (contract 1.32.0)
 #  15. knee kit days: create, replay, conflicts, full replacement, range, export, and never move
 #      stats or participation (contract 1.7.0)
 #
@@ -1515,7 +1517,7 @@ mp_after_body=$(cat /tmp/smoke.body)
 mp_after_list_status=$(sm_get "/api/v1/nutrition/prep")
 mp_after_list_body=$(cat /tmp/smoke.body)
 if [ "$mp_meal_status" = "201" ] && [ "$mp_before_status" = "200" ] && [ "$mp_add_status" = "201" ] && [ "$mp_add_replay_status" = "201" ] && \
-   [ "$mp_bad_portions_status" = "422" ] && [ "$mp_unknown_meal_status" = "404" ] && [ "$mp_list_status" = "200" ] && [ "$mp_contract" = "1.31.0" ] && \
+   [ "$mp_bad_portions_status" = "422" ] && [ "$mp_unknown_meal_status" = "404" ] && [ "$mp_list_status" = "200" ] && [ "$mp_contract" = "1.32.0" ] && \
    [ "$mp_portions_status" = "200" ] && [ "$mp_empty_change_status" = "422" ] && [ "$mp_left_early_status" = "422" ] && [ "$mp_cook_status" = "200" ] && \
    [ "$mp_stale_status" = "409" ] && [ "$mp_cooked_list_status" = "200" ] && [ "$mp_log_status" = "201" ] && [ "$mp_log_replay_status" = "201" ] && \
    [ "$mp_last_status" = "201" ] && [ "$mp_extra_status" = "201" ] && [ "$mp_future_status" = "422" ] && [ "$mp_unknown_batch_status" = "404" ] && \
@@ -1535,7 +1537,7 @@ assert adr['id']==ad['id'], 'verbatim add replay returns the same batch'
 assert bp['code']=='VALIDATION_ERROR' and bp['details']=={'field':'portions'}
 assert [b['id'] for b in ls['to_cook']]==[ad['id']] and ls['ready']==[] and ls['finished']==[]
 assert len(ls['shopping'])==1 and ls['shopping'][0]['grams']==390 and 'serving' not in ls['shopping'][0], 'one line per food; two servings give grams alone'
-assert ls['drafts']=={'enabled':False,'request':False,'limit':0,'remaining_today':0,'resets_at':None}
+assert ls['drafts']=={'enabled':True,'request':False,'limit':0,'remaining_today':0,'resets_at':None}, 'the engine writes drafts when no provider is configured'
 assert po['portions']==2 and po['portions_left']==2 and po['revision']==2
 assert le['details']=={'field':'portions_left'}, 'portions_left needs a cooked batch'
 assert ck['state']=='ready' and ck['cooked_at'] is not None and ck['portions_left']==2 and ck['revision']==3
@@ -1556,6 +1558,110 @@ assert al['to_cook']==[] and al['ready']==[] and al['finished']==[] and al['shop
   ok "meal prep: batch added as a copy of the meal with one-portion totals and whole-batch amounts, replayed; 31 portions and an unknown meal rejected; listed with what to buy; portions changed while to cook; cooked; stale revision conflicted with the batch; a portion logged as ordinary entries with the day as their sum and replayed without counting twice; the last portion finished it; one more logged and the count stayed at zero; future date and unknown batch rejected; put back to cook after its meal was deleted; exported; removed and replayed; the logged day unchanged"
 else
   bad "meal prep acceptance failed (meal=$mp_meal_status add=$mp_add_status replay=$mp_add_replay_status bad_portions=$mp_bad_portions_status unknown_meal=$mp_unknown_meal_status list=$mp_list_status contract=$mp_contract portions=$mp_portions_status empty=$mp_empty_change_status left_early=$mp_left_early_status cook=$mp_cook_status stale=$mp_stale_status log=$mp_log_status log_replay=$mp_log_replay_status last=$mp_last_status extra=$mp_extra_status future=$mp_future_status unknown_batch=$mp_unknown_batch_status meal_delete=$mp_meal_delete_status back=$mp_back_status export=$mp_export_status remove_stale=$mp_remove_stale_status remove=$mp_remove_status remove_replay=$mp_remove_replay_status gone=$mp_gone_status after=$mp_after_status)" "$(echo "$mp_add_body $mp_log_body $mp_back_body" | head -c 600)"
+fi
+
+# ---------- 13k3. prep drafts (contract 1.32.0) ----------
+step "13k3. Prep drafts: draft 200 from the engine, sized to the target → refusals 422 → accept 201 (replay) → a taken name is numbered → a bad item saves nothing → batches listed"
+pd_out=$(API="$API" TOKEN="$TOKEN" python3 - <<'PY' 2>&1
+import json, os, urllib.request, urllib.error
+
+API, TOKEN = os.environ["API"], os.environ["TOKEN"]
+
+def call(method, path, body=None, key=None):
+    headers = {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}
+    if key:
+        headers["Idempotency-Key"] = key
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request) as response:
+            raw = response.read()
+            return response.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as error:
+        raw = error.read()
+        return error.code, (json.loads(raw) if raw else None)
+
+status, target = call("GET", "/api/v1/nutrition/target")
+assert status == 200 and target["energy_kcal"] and target["protein_g"], f"the smoke target carries calories and protein: {status} {target}"
+
+status, draft = call("POST", "/api/v1/nutrition/prep/drafts", {"days": 4, "sections": ["dinner", "lunch"], "exclusions": ["dairy"], "request": "nothing spicy"})
+assert status == 200, f"draft: {status} {draft}"
+assert draft["written_by"] == "engine" and draft["fallback_reason"] == "not_configured" and draft["request_used"] is False and draft["reason"] is None
+assert draft["days"] == 4 and draft["unfilled"] == [] and [m["section"] for m in draft["meals"]] == ["lunch", "dinner"]
+sized = draft["sized_to"]
+assert sized["energy_kcal"] > 0 and sized["protein_g"] == round(target["protein_g"]), f"sized to the target: {sized}"
+assert abs(sized["energy_kcal"] - target["energy_kcal"]) <= 10 and sorted(sized["derived"]) == ["carbs_g", "fat_g"], f"a target without carbohydrate and fat names what was filled in: {sized}"
+day_energy = 0
+for meal in draft["meals"]:
+    assert meal["portions"] == 4 and meal["note"] is None and 1 <= len(meal["name"]) <= 60 and meal["items"]
+    assert sum(i["energy_kcal"] for i in meal["items"]) == meal["totals"]["energy_kcal"], "a meal is the sum of its items"
+    assert abs(meal["totals"]["energy_kcal"] - meal["share"]["energy_kcal"]) <= 0.1 * meal["share"]["energy_kcal"], f"calories within a tenth of the share: {meal['totals']} {meal['share']}"
+    assert abs(meal["totals"]["protein_g"] - meal["share"]["protein_g"]) <= 0.1 * meal["share"]["protein_g"], f"protein within a tenth of the share: {meal['totals']} {meal['share']}"
+    assert all(i["available"] and i["food"]["source"] == "usda" for i in meal["items"])
+    day_energy += meal["totals"]["energy_kcal"]
+assert draft["day"]["energy_kcal"] == day_energy
+assert draft["shopping"] and all(line["grams"] > 0 for line in draft["shopping"])
+assert draft["drafts"] == {"enabled": True, "request": False, "limit": 0, "remaining_today": 0, "resets_at": None}
+
+status, other = call("POST", "/api/v1/nutrition/prep/drafts", {"days": 4, "sections": ["lunch"], "variant": 1})
+assert status == 200 and [i["food"]["id"] for i in other["meals"][0]["items"]] != [i["food"]["id"] for i in draft["meals"][0]["items"]], "another variant is another meal"
+
+for body, field in [({"days": 8, "sections": ["lunch"]}, "days"), ({"days": 3, "sections": []}, "sections"), ({"days": 3, "sections": ["brunch"]}, "sections"),
+                    ({"days": 3, "sections": ["lunch"], "exclusions": ["soy"]}, "exclusions"), ({"days": 3, "sections": ["lunch"], "preferred_proteins": ["white_rice"]}, "preferred_proteins"),
+                    ({"days": 3, "sections": ["lunch"], "request": "x" * 201}, "request"), ({"days": 3, "sections": ["lunch"], "variant": 100}, "variant")]:
+    status, refused = call("POST", "/api/v1/nutrition/prep/drafts", body)
+    assert status == 422 and refused["code"] == "VALIDATION_ERROR" and refused["details"] == {"field": field}, f"{field}: {status} {refused}"
+
+def kept(meal, name=None):
+    return {"name": name or meal["name"], "section": meal["section"], "portions": meal["portions"],
+            "items": [{"food": {"id": i["food"]["id"]}, "serving": i["serving"], "amount": i["amount"]} for i in meal["items"]]}
+
+accept = {"meals": [kept(m) for m in draft["meals"]], "operation_key": "smoke-pd-a"}
+status, accepted = call("POST", "/api/v1/nutrition/prep/drafts/accept", accept, "smoke-pd-a")
+assert status == 201, f"accept: {status} {accepted}"
+assert len(accepted["meals"]) == 2 and len(accepted["batches"]) == 2
+for meal, batch, drafted in zip(accepted["meals"], accepted["batches"], draft["meals"]):
+    assert batch["source_meal_id"] == meal["id"] and batch["name"] == meal["name"] == drafted["name"]
+    assert batch["state"] == "to_cook" and batch["portions"] == 4 and batch["portions_left"] == 4
+    assert batch["totals"] == drafted["totals"] == meal["totals"], "what was drafted is what was saved"
+status, replay = call("POST", "/api/v1/nutrition/prep/drafts/accept", accept, "smoke-pd-a")
+assert status == 201 and [b["id"] for b in replay["batches"]] == [b["id"] for b in accepted["batches"]], "a replay saves nothing new"
+status, conflict = call("POST", "/api/v1/nutrition/prep/drafts/accept", {"meals": accept["meals"][:1], "operation_key": "smoke-pd-a"}, "smoke-pd-a")
+assert status == 409 and conflict["code"] == "IDEMPOTENCY_CONFLICT", f"{status} {conflict}"
+status, mismatch = call("POST", "/api/v1/nutrition/prep/drafts/accept", accept, "another-key")
+assert status == 422 and mismatch["details"] == {"field": "Idempotency-Key"}, f"{status} {mismatch}"
+
+again = {"meals": [kept(draft["meals"][0])], "operation_key": "smoke-pd-b"}
+status, numbered = call("POST", "/api/v1/nutrition/prep/drafts/accept", again, "smoke-pd-b")
+assert status == 201 and numbered["meals"][0]["name"] == draft["meals"][0]["name"] + " 2", f"a taken name is numbered: {status} {numbered}"
+
+bad = kept(draft["meals"][1], "Never saved")
+bad["items"].append({"food": {"id": "11111111-1111-4111-8111-111111111111"}, "serving": {"label": "100 g", "grams": 100}, "amount": 1})
+status, refused = call("POST", "/api/v1/nutrition/prep/drafts/accept", {"meals": [kept(draft["meals"][0], "Also never saved"), bad], "operation_key": "smoke-pd-c"}, "smoke-pd-c")
+assert status == 422 and refused["details"] == {"field": "meals", "meal": 1, "index": len(bad["items"]) - 1}, f"{status} {refused}"
+status, portions = call("POST", "/api/v1/nutrition/prep/drafts/accept", {"meals": [dict(kept(draft["meals"][0], "Too many"), portions=31)], "operation_key": "smoke-pd-d"}, "smoke-pd-d")
+assert status == 422 and portions["details"] == {"field": "meals", "meal": 0}, f"{status} {portions}"
+
+status, listed = call("GET", "/api/v1/nutrition/prep")
+assert status == 200 and len(listed["to_cook"]) == 3 and len(listed["shopping"]) > 0, f"three batches to cook: {status}"
+status, meals = call("GET", "/api/v1/nutrition/meals")
+names = [m["name"] for m in meals["meals"]]
+assert "Never saved" not in names and "Also never saved" not in names and "Too many" not in names, f"a refused draft saved nothing: {names}"
+
+# Leave the account as the later steps expect it.
+for batch in listed["to_cook"]:
+    status, _ = call("DELETE", f"/api/v1/nutrition/prep/batches/{batch['id']}?expected_revision={batch['revision']}", None, "smoke-pd-rm-" + batch["id"])
+    assert status == 204, f"remove batch: {status}"
+for meal in accepted["meals"] + numbered["meals"]:
+    status, _ = call("DELETE", f"/api/v1/nutrition/meals/{meal['id']}?expected_revision={meal['revision']}", None, "smoke-pd-rmm-" + meal["id"])
+    assert status == 204, f"remove meal: {status}"
+print("ok")
+PY
+)
+if [ "$(printf '%s' "$pd_out" | tail -n 1)" = "ok" ]; then
+  ok "prep drafts: the engine drafted lunch and dinner within a tenth of each share of the target and said what it filled in; another variant differed; seven bad requests refused by field; accept saved each meal with its batch and replayed; a reused key, a mismatched header, a taken name, a bad item, and 31 portions each answered as the contract says; a refused draft saved nothing"
+else
+  bad "prep drafts acceptance failed" "$(printf '%s' "$pd_out" | tail -n 3)"
 fi
 
 step "13l. One active program (contract 1.10.0): save without starting → preview → start → weekdays hold → move → edit a weekday → remove the old program"

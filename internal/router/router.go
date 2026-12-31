@@ -210,6 +210,8 @@ func New(
 					r.Post("/prep/batches", prepHandler.Add)
 					r.Put("/prep/batches/{id}", prepHandler.Change)
 					r.Delete("/prep/batches/{id}", prepHandler.Remove)
+					r.With(middleware.RateLimitPerUser(middleware.PrepDraftLimit)).Post("/prep/drafts", prepHandler.Draft)
+					r.Post("/prep/drafts/accept", prepHandler.AcceptDraft)
 					r.Post("/days/{date}/prep-logs", prepHandler.Log)
 					r.Get("/calculator/options", nutritionPlanHandler.Options)
 					r.Post("/calculate", nutritionPlanHandler.Calculate)

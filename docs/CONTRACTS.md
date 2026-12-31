@@ -11,7 +11,7 @@
 
 ## Conventions
 
-Contract version: **1.31.0**
+Contract version: **1.32.0**
 
 - Every response, an error included, carries `X-GymPulse-Contract: <version>`,
   the version of this document the server implements (since contract 1.30.0,
@@ -81,8 +81,9 @@ Contract version: **1.31.0**
   `/schedule/regenerate`, `/schedule/recover`, `/plan-transitions/preview`,
   and `/plan-transitions/apply` allow 30 per minute; `GET /api/v1/export`,
   `/export/workout-sets`, `POST /api/v1/imports/preview`, and
-  `POST /api/v1/imports` share 6 per minute. Clients should back off
-  rather than retry immediately.
+  `POST /api/v1/imports` share 6 per minute;
+  `POST /api/v1/nutrition/prep/drafts` allows 12 per minute. Clients should
+  back off rather than retry immediately.
 - Validation failures return `422 { "error": "<message>", "code": "VALIDATION_ERROR", "details": {...} }`;
   the **whole struct is validated** so partial PUTs that omit `required` fields
   will 422 even if you only intend to change one field. See "gotchas" below.
@@ -3448,7 +3449,8 @@ Every list is `[]` when empty, never `null`. `shopping` is what the batches in
 `batch_amount`, two decimals) are present only when every item of that food
 uses one serving; otherwise the line has `grams` alone. Cooked batches add
 nothing to `shopping`. `drafts` says whether this server builds prep drafts;
-in 1.31.0 it is always the value above.
+in 1.31.0 it is always the value above, and from 1.32.0 it is the
+`DraftsOffer` under "Prep drafts".
 
 ### `POST /api/v1/nutrition/prep/batches` → `201 PrepBatch`
 
@@ -3535,6 +3537,200 @@ the two.
 `cooked`, `note`, `batch`, `section`, `items` (with `details.index`), `date`,
 `expected_revision`, `operation_key`, `Idempotency-Key`), `NOT_FOUND`,
 `IDEMPOTENCY_CONFLICT`, `REVISION_CONFLICT`, `PREP_BATCH_LIMIT_REACHED`.
+
+### Prep drafts
+
+Prep drafts (contract 1.32.0, additive) build a proposed prep for the
+athlete's own daily target: one meal for each heading asked for, each sized to
+that heading's share of the day, with what to buy. A draft is a proposal: the
+route stores nothing, and nothing is saved until the athlete accepts it. A
+server older than 1.32.0 has neither route (`404` without the error
+envelope); a client calls them only when `X-GymPulse-Contract` is 1.32.0 or
+later.
+
+**Who writes a draft.** Two writers exist. `claude` is a model provider the
+server calls when it is configured (`ANTHROPIC_API_KEY`, `PREP_DRAFT_PROVIDER`);
+it chooses the foods, names the meal, and writes the cooking note. `engine` is
+the service's own rule set, the one behind the macro calculator's meal
+templates; it is the writer when no provider is configured and the stand-in
+whenever the provider cannot be used. **Every number in a draft is computed by
+the service** from the food catalog, whoever wrote it: the provider proposes
+foods and rough weights, and the service sets the weights, computes every
+value, and keeps a proposed meal only when it lands within one tenth of its
+heading's calories and protein. Text from the provider that states a
+nutrition number, or holds a link, is not returned. A draft is never refused
+because the provider failed: the same request returns the engine's draft with
+`fallback_reason` set.
+
+**What leaves the server.** A request to the provider carries the number of
+days, each heading's share (calories, protein, carbohydrate, fat), the
+preferred foods, the exclusions, the athlete's `request` text, and the pantry
+(public food facts). It never carries the athlete's identity, body
+measurements, age, sex, goal, history, logged food, saved meals, own foods, or
+any health data. `request` is sent to the provider and then discarded: the
+service neither stores nor logs it.
+
+#### `DraftsOffer`
+
+The `drafts` object on `GET /api/v1/nutrition/prep` and on every draft:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `enabled` | bool | this server builds prep drafts (always `true` from 1.32.0) |
+| `request` | bool | a `request` in words can be used by the next draft: a provider is configured and today's limit is not reached |
+| `limit` | int | drafts the provider may write for the athlete in one local day; `0` when the engine is the only writer |
+| `remaining_today` | int | of `limit`, how many are left today; `0` when the engine is the only writer |
+| `resets_at` | RFC3339 \| null | the athlete's next local midnight, present only when a provider is configured and `remaining_today` is `0` |
+
+Only a draft with at least one meal from the provider counts against the day;
+a provider failure, and every engine draft, does not. With `remaining_today`
+at `0` drafts keep working: the engine writes them.
+
+#### `POST /api/v1/nutrition/prep/drafts` → `200 Draft`
+
+```json
+{
+  "days": 5,
+  "sections": ["lunch", "dinner"],
+  "preferred_proteins": ["chicken_breast"],
+  "preferred_carbs": ["white_rice"],
+  "exclusions": ["dairy"],
+  "request": "nothing spicy, I only have a rice cooker",
+  "variant": 0
+}
+```
+
+| Field | Type | Rule |
+|---|---|---|
+| `days` | int | required, 1 to 7; every meal is drafted with this many portions |
+| `sections` | string[] | required, 1 to 4 of `breakfast`, `lunch`, `dinner`, `snacks`, each at most once |
+| `preferred_proteins` | string[] | optional, at most 20; selectable food ids with role `protein` from `GET /api/v1/nutrition/calculator/options` |
+| `preferred_carbs` | string[] | optional, at most 20; selectable food ids with role `carb` |
+| `exclusions` | string[] | optional; the calculator's exclusion tags (`rice`, `dairy`, `nuts`, `gluten`, `eggs`, `red_meat`) |
+| `request` | string | optional, at most 200 characters after trimming; used only by the provider |
+| `variant` | int | optional, 0 to 99, default 0; another number asks for another draft of the same request |
+
+The route takes no `Idempotency-Key`: it stores nothing. It allows 12
+requests per athlete per minute (`429 RATE_LIMITED`). It can take as long
+as the provider's deadline (`PREP_DRAFT_TIMEOUT`, 30 seconds by default) plus
+a few seconds; a client waits at least that long before giving up.
+
+The draft is sized to the athlete's **current daily target** ("Nutrition"),
+which must carry calories and protein. Calories and protein are used as they
+are. Carbohydrate and fat take the calories that remain, in the proportion the
+target gives them; a macro the target does not carry is filled in for sizing
+only and named in `sized_to.derived`: fat from the saved calculated plan
+("Macro calculator") when there is one, otherwise 30% of calories (the middle
+of the 20% to 35% range of the Dietary Guidelines for Americans), and
+carbohydrate from what then remains. Each heading's share of the day is the
+macro calculator's own meal split (protein 25% each; carbohydrate 25% / 20% /
+35% / 20% and fat 30% / 30% / 10% / 30% for breakfast / lunch / snacks /
+dinner). The target itself is never changed.
+
+```json
+{
+  "written_by": "claude",
+  "fallback_reason": null,
+  "request_used": true,
+  "days": 5,
+  "reason": "Two bowls that reheat well in a rice cooker.",
+  "sized_to": { "energy_kcal": 2640, "protein_g": 180, "carbs_g": 300, "fat_g": 80, "derived": [] },
+  "day": { "energy_kcal": 1262, "protein_g": 91.3, "carbs_g": 118.4, "fat_g": 46.2 },
+  "meals": [
+    {
+      "section": "lunch",
+      "name": "Chicken and rice bowl",
+      "portions": 5,
+      "note": "Cook the rice first. Keeps 4 days in the fridge.",
+      "items": [SavedMealItem],
+      "totals": { "energy_kcal": 631, "protein_g": 45.6, "carbs_g": 59.2, "fat_g": 23.1 },
+      "share": { "energy_kcal": 636, "protein_g": 45 }
+    }
+  ],
+  "unfilled": [],
+  "shopping": [ { "food": { "...": "Food" }, "grams": 750, "serving": { "label": "1 oz", "grams": 28.35 }, "servings": 26.5 } ],
+  "drafts": { "enabled": true, "request": true, "limit": 10, "remaining_today": 9, "resets_at": null }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `written_by` | `claude` when at least one meal is the provider's; otherwise `engine` |
+| `fallback_reason` | `null` for a `claude` draft; for an `engine` draft why: `not_configured` (no provider on this server), `unavailable` (the provider failed, timed out, declined, or proposed nothing usable), `limit_reached` (today's limit) |
+| `request_used` | the `request` text reached the writer; `false` for every engine draft and when no text was sent |
+| `days` | as requested |
+| `reason` | at most 300 characters, the provider's one or two sentences on why this draft; `null` for an engine draft or when the text was not usable |
+| `sized_to` | the day the meals were sized to; `derived` lists `carbs_g` and/or `fat_g` when the target did not carry them (`[]` otherwise) |
+| `day` | the sum of one portion of every meal in the draft |
+| `meals` | in heading order (breakfast, lunch, dinner, snacks), one per filled heading |
+| `meals[].name` | 1 to 60 characters |
+| `meals[].note` | at most 600 characters; `null` for an engine meal or when the provider's note was not usable |
+| `meals[].items` | `SavedMealItem` values ("Saved meals") for **one portion**, each naming a catalog food, one of its servings, and an amount; every item is `available` |
+| `meals[].totals` | one portion, the sum of its items; within one tenth of `share` for calories and for protein |
+| `meals[].share` | the heading's share of `sized_to` |
+| `unfilled` | requested headings no writer could fill within the tolerance; `[]` normally |
+| `shopping` | the `shopping` lines of "Meal prep" for every meal at `days` portions |
+| `drafts` | the `DraftsOffer` after this draft |
+
+In a `claude` draft a single meal may still be the engine's, when the
+provider's meal for that heading was unusable; that meal has `note: null`. A
+draft's items use only foods of the pantry (the foods listed by
+`GET /api/v1/nutrition/calculator/options`), never an athlete's own foods.
+
+`422 VALIDATION_ERROR` with `details.field`: `days`, `sections`,
+`preferred_proteins`, `preferred_carbs`, `exclusions` (an unknown tag, or the
+foods left after the exclusions cannot reach the target), `request`,
+`variant`, or `target` (no current daily target, a target without calories,
+protein that leaves no calories for anything else, or a target no meal of the
+pantry comes near). A provider failure is never an error response.
+
+#### `POST /api/v1/nutrition/prep/drafts/accept` → `201`
+
+```json
+{
+  "meals": [
+    {
+      "name": "Chicken and rice bowl",
+      "section": "lunch",
+      "portions": 5,
+      "note": "Cook the rice first. Keeps 4 days in the fridge.",
+      "items": [
+        { "food": { "id": "<uuid>" }, "serving": { "label": "1 oz", "grams": 28.35 }, "amount": 5.5 }
+      ]
+    }
+  ],
+  "operation_key": "prep-draft:<uuid>"
+}
+```
+
+Saves each meal as a saved meal and adds one batch to cook from it, all in one
+transaction: every meal and batch is stored, or none is. `meals` holds 1 to 4
+entries; each follows `POST /api/v1/nutrition/meals` for `name`, `section`,
+and `items` (1 to 20 items, catalog or own foods, the same serving rules) and
+`POST /api/v1/nutrition/prep/batches` for `portions` (1 to 30) and `note` (at
+most 600 characters). The request is what the athlete kept, so it may differ
+from the draft: a meal dropped, portions changed, an item swapped or resized.
+The service does not check it against a draft and does not re-check the
+tolerance: once accepted, these are the athlete's own meals.
+
+A name another saved meal of the athlete already has (compared without case)
+is not a conflict: the meal is saved as `"<name> 2"`, then `"<name> 3"`, and
+so on, shortening the name where needed to stay within 60 characters. Both
+limits are judged for the whole request before anything is written.
+`Idempotency-Key` must equal `operation_key`; a verbatim retry replays the
+original `201` and body.
+
+Response: `{ "meals": [SavedMeal], "batches": [PrepBatch] }`, in request
+order, `batches[i]` made from `meals[i]` (`source_meal_id`), each batch
+`to_cook` with `portions_left` equal to `portions`.
+
+Errors: `422 VALIDATION_ERROR` with `details.field` `operation_key`,
+`Idempotency-Key`, or `meals`. A fault inside one meal adds `details.meal`
+(its zero-based position in `meals`), and a fault in one of its items also
+adds `details.index` (the item's zero-based position). `409
+SAVED_MEAL_LIMIT_REACHED` when the meals would pass 50 saved meals; `409
+PREP_BATCH_LIMIT_REACHED` when the batches would pass 20 not finished; `409
+IDEMPOTENCY_CONFLICT` when the key was used for a different request.
 
 ---
 

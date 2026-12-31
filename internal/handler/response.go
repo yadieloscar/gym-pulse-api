@@ -44,6 +44,9 @@ func handleServiceError(w http.ResponseWriter, err error) {
 	var validation *model.ValidationError
 	if errors.As(err, &validation) {
 		details := map[string]any{"field": validation.Field}
+		if validation.Meal != nil {
+			details["meal"] = *validation.Meal
+		}
 		if validation.Index != nil {
 			details["index"] = *validation.Index
 		}
