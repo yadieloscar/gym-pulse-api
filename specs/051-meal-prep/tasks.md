@@ -141,7 +141,7 @@ test runs against a local fixture server, and no API key was present.
 | Database design drift | `./scripts/validate-database-design.sh` | Pass: 52 tables, 557 columns, 64 named indexes |
 | Live security check | `./scripts/validate-supabase-security.sh` | Pass |
 | Wire-level smoke | `./scripts/smoke.sh` against a local API started with CI's smoke settings | 64 passed, 0 failed (step 13k3 is prep drafts, with the engine as the writer) |
-| Full gate on the commit | `./scripts/gate.sh` | See the commit's gate record |
+| Full gate | `./scripts/gate.sh` on commit `9547a22` | Passed, every step (secret scan, docs, database design drift, contract drift, lint, build, vulnerability scan, tests, coverage) |
 
 Not run, and why:
 
