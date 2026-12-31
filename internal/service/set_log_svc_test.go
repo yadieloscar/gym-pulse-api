@@ -39,7 +39,7 @@ func TestLogService_Create_withSetLogs(t *testing.T) {
 		_, err := svc.Create(ctx, userID, model.CreateDayLogRequest{
 			Date: pastDate, TypeID: "push", SubtypeID: "hypertrophy",
 			SetLogs: []model.CreateSetLogRequest{
-				{ExerciseID: exID, SetIndex: 1, ActualReps: intPtr(8), Completed: true},
+				{ExerciseID: &exID, SetIndex: 1, ActualReps: intPtr(8), Completed: true},
 			},
 		})
 		if err != nil {
@@ -54,7 +54,7 @@ func TestLogService_Create_withSetLogs(t *testing.T) {
 		svc := newLogSvcWith(&MockLogDAO{}, &MockTemplateDAO{})
 		_, err := svc.Create(ctx, userID, model.CreateDayLogRequest{
 			Date: pastDate, TypeID: "push", SubtypeID: "hypertrophy",
-			SetLogs: []model.CreateSetLogRequest{{ExerciseID: exID, SetIndex: 1, Completed: true}},
+			SetLogs: []model.CreateSetLogRequest{{ExerciseID: &exID, SetIndex: 1, Completed: true}},
 		})
 		var verr *model.ValidationError
 		if !asValidation(err, &verr) {
@@ -66,7 +66,7 @@ func TestLogService_Create_withSetLogs(t *testing.T) {
 		svc := newLogSvcWith(&MockLogDAO{}, &MockTemplateDAO{})
 		_, err := svc.Create(ctx, userID, model.CreateDayLogRequest{
 			Date: pastDate, TypeID: "push", SubtypeID: "hypertrophy",
-			SetLogs: []model.CreateSetLogRequest{{ExerciseID: exID, SetIndex: 0, ActualReps: intPtr(8), Completed: true}},
+			SetLogs: []model.CreateSetLogRequest{{ExerciseID: &exID, SetIndex: 0, ActualReps: intPtr(8), Completed: true}},
 		})
 		var verr *model.ValidationError
 		if !asValidation(err, &verr) {
@@ -78,7 +78,7 @@ func TestLogService_Create_withSetLogs(t *testing.T) {
 		svc := newLogSvcWith(&MockLogDAO{}, &MockTemplateDAO{})
 		_, err := svc.Create(ctx, userID, model.CreateDayLogRequest{
 			Date: pastDate, TypeID: "rest", SubtypeID: "general",
-			SetLogs: []model.CreateSetLogRequest{{ExerciseID: exID, SetIndex: 1, ActualReps: intPtr(8), Completed: true}},
+			SetLogs: []model.CreateSetLogRequest{{ExerciseID: &exID, SetIndex: 1, ActualReps: intPtr(8), Completed: true}},
 		})
 		var verr *model.ValidationError
 		if !asValidation(err, &verr) {

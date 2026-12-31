@@ -1110,7 +1110,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Logs a workout session for the given date. Only one log per date is allowed.",
+                "description": "Logs a workout session for the given date. Only one log per date is allowed. A set names a saved-workout exercise by exercise_id, or an exercise added during the workout by exercise_name, exercise_category, and exercise_modality.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6246,7 +6246,6 @@ const docTemplate = `{
         "model.CreateSetLogRequest": {
             "type": "object",
             "required": [
-                "exercise_id",
                 "set_index"
             ],
             "properties": {
@@ -6262,7 +6261,16 @@ const docTemplate = `{
                 "duration_seconds": {
                     "type": "integer"
                 },
+                "exercise_category": {
+                    "type": "string"
+                },
                 "exercise_id": {
+                    "type": "string"
+                },
+                "exercise_modality": {
+                    "type": "string"
+                },
+                "exercise_name": {
                     "type": "string"
                 },
                 "set_index": {

@@ -238,18 +238,42 @@ func insertOverrides(ctx context.Context, tx pgx.Tx, dayLogID uuid.UUID, overrid
 }
 
 // insertSetLogs writes the day's sets within the caller's transaction. Callers
-// delete existing rows first (replace semantics), mirroring overrides. The
-// immutable exercise snapshot is derived server-side from the owned exercise;
-// released clients do not send those training-domain columns. The rows go in
-// one round trip: a finished workout is a few dozen sets.
+// delete existing rows first (replace semantics), mirroring overrides. For a
+// set of a saved exercise the immutable snapshot is derived server-side from
+// the owned exercise; released clients do not send those training-domain
+// columns. A set without an exercise id belongs to an exercise the athlete
+// added during the workout and is stored with the snapshot it carries. The
+// rows go in one round trip: a finished workout is a few dozen sets.
 func insertSetLogs(ctx context.Context, tx pgx.Tx, dayLogID uuid.UUID, setLogs []model.SetLog) error {
 	if len(setLogs) == 0 {
 		return nil
 	}
 	batch := &pgx.Batch{}
+	added := 0
 	for i := range setLogs {
 		s := &setLogs[i]
 		s.DayLogID = dayLogID
+		if s.ExerciseID == nil {
+			// Every row of one transaction shares now(), and a read orders
+			// sets by logged_at first. One microsecond per added set keeps
+			// them after the saved workout's sets, in the order sent.
+			added++
+			batch.Queue(`
+				INSERT INTO set_logs (
+					day_log_id, exercise_id, is_extra,
+					exercise_name, exercise_category, exercise_modality,
+					set_index, target_reps, target_weight, actual_reps,
+					actual_weight, duration_seconds, completed, superset_group,
+					logged_at
+				)
+				VALUES ($1, NULL, true, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+					now() + make_interval(secs => $13::double precision / 1000000))
+				RETURNING id`,
+				s.DayLogID, s.ExerciseName, s.ExerciseCategory, s.ExerciseModality,
+				s.SetIndex, s.TargetReps, s.TargetWeight, s.ActualReps, s.ActualWeight,
+				s.DurationSeconds, s.Completed, s.SupersetGroup, added)
+			continue
+		}
 		batch.Queue(`
 			INSERT INTO set_logs (
 				day_log_id, exercise_id, is_extra,

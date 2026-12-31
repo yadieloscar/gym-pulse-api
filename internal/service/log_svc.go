@@ -445,28 +445,82 @@ func reduceRecords(perfs []model.SetPerf, ids []uuid.UUID) []model.ExerciseRecor
 }
 
 // validateSetLogs enforces struct rules plus the invariant that a completed set
-// records what was done (reps or a cardio duration).
+// records what was done (reps or a cardio duration). It also cleans, in place,
+// the name and category of each set of an exercise added during the workout,
+// so the stored snapshot and the superset check below use one spelling.
 func (s *logService) validateSetLogs(reqs []model.CreateSetLogRequest) error {
-	for _, sl := range reqs {
-		if err := s.validator.Struct(sl); err != nil {
+	added := map[addedSetKey]bool{}
+	for i := range reqs {
+		sl := &reqs[i]
+		if err := s.validator.Struct(*sl); err != nil {
 			return &model.ValidationError{Message: "invalid set log data", Field: "set_logs"}
 		}
 		if sl.Completed && sl.ActualReps == nil && sl.DurationSeconds == nil {
 			return &model.ValidationError{Message: "a completed set must record actual_reps or duration_seconds", Field: "set_logs"}
 		}
+		if sl.ExerciseID != nil {
+			continue
+		}
+		if err := cleanAddedExercise(sl); err != nil {
+			return err
+		}
+		key := addedSetKey{name: strings.ToLower(sl.ExerciseName), setIndex: sl.SetIndex}
+		if added[key] {
+			return &model.ValidationError{Message: "an added exercise cannot repeat a set_index", Field: "set_logs"}
+		}
+		added[key] = true
 	}
 	// A group belongs to the exercise, so its sets cannot disagree.
-	groups := map[uuid.UUID]*int{}
+	groups := map[string]*int{}
 	for _, sl := range reqs {
-		group, seen := groups[sl.ExerciseID]
-		if !seen {
-			groups[sl.ExerciseID] = sl.SupersetGroup
+		exercise := setLogExercise(sl)
+		group, known := groups[exercise]
+		if !known {
+			groups[exercise] = sl.SupersetGroup
 			continue
 		}
 		if (group == nil) != (sl.SupersetGroup == nil) || (group != nil && *group != *sl.SupersetGroup) {
 			return &model.ValidationError{Message: "every set of an exercise must carry the same superset_group", Field: "set_logs"}
 		}
 	}
+	return nil
+}
+
+// addedSetKey names one set of an added exercise: its name without case and
+// its place in the exercise.
+type addedSetKey struct {
+	name     string
+	setIndex int
+}
+
+// setLogExercise is the identity the sets of one exercise share: the saved
+// exercise id, or the name of an added exercise without case.
+func setLogExercise(sl model.CreateSetLogRequest) string {
+	if sl.ExerciseID != nil {
+		return sl.ExerciseID.String()
+	}
+	return "name:" + strings.ToLower(sl.ExerciseName)
+}
+
+// cleanAddedExercise checks the snapshot a set of an added exercise carries
+// and stores the cleaned values back: the name trimmed with runs of
+// whitespace collapsed, the category trimmed.
+func cleanAddedExercise(sl *model.CreateSetLogRequest) error {
+	name := strings.Join(strings.Fields(sl.ExerciseName), " ")
+	if name == "" {
+		return &model.ValidationError{Message: "a set needs exercise_id or exercise_name", Field: "set_logs"}
+	}
+	if utf8.RuneCountInString(name) > model.MaxAddedExerciseNameLength {
+		return &model.ValidationError{Message: "exercise_name must be at most 120 characters", Field: "set_logs"}
+	}
+	category := strings.TrimSpace(sl.ExerciseCategory)
+	if category == "rest" || !model.IsValidTypeID(category) {
+		return &model.ValidationError{Message: "exercise_category must be a workout type other than rest", Field: "set_logs"}
+	}
+	if sl.ExerciseModality != "strength" && sl.ExerciseModality != "cardio" {
+		return &model.ValidationError{Message: "exercise_modality must be strength or cardio", Field: "set_logs"}
+	}
+	sl.ExerciseName, sl.ExerciseCategory = name, category
 	return nil
 }
 
@@ -477,7 +531,7 @@ func toSetLogs(reqs []model.CreateSetLogRequest) []model.SetLog {
 	sets := make([]model.SetLog, len(reqs))
 	for i, r := range reqs {
 		sets[i] = model.SetLog{
-			ExerciseID:      &r.ExerciseID,
+			ExerciseID:      r.ExerciseID,
 			SetIndex:        r.SetIndex,
 			TargetReps:      r.TargetReps,
 			TargetWeight:    r.TargetWeight,
@@ -486,6 +540,13 @@ func toSetLogs(reqs []model.CreateSetLogRequest) []model.SetLog {
 			DurationSeconds: r.DurationSeconds,
 			Completed:       r.Completed,
 			SupersetGroup:   r.SupersetGroup,
+		}
+		// A saved exercise's snapshot is read from the exercise when the set
+		// is stored; only an added exercise brings its own.
+		if r.ExerciseID == nil {
+			sets[i].ExerciseName = r.ExerciseName
+			sets[i].ExerciseCategory = r.ExerciseCategory
+			sets[i].ExerciseModality = r.ExerciseModality
 		}
 	}
 	return sets

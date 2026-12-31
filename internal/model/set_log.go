@@ -33,18 +33,31 @@ type SetLog struct {
 
 // CreateSetLogRequest is a single set in a create/update day-log request. A
 // completed set must record what was done — actual_reps or duration_seconds.
+//
+// A set names its exercise one of two ways. ExerciseID is an exercise of the
+// athlete's saved workout, and the stored name, category, and modality are
+// read from it. A set without ExerciseID belongs to an exercise the athlete
+// added during the workout (contract 1.30.0) and carries its own
+// ExerciseName, ExerciseCategory, and ExerciseModality.
 type CreateSetLogRequest struct {
-	ExerciseID      uuid.UUID `json:"exercise_id" validate:"required"`
-	SetIndex        int       `json:"set_index" validate:"required,min=1"`
-	TargetReps      *int      `json:"target_reps,omitempty"`
-	TargetWeight    *float64  `json:"target_weight,omitempty"`
-	ActualReps      *int      `json:"actual_reps,omitempty"`
-	ActualWeight    *float64  `json:"actual_weight,omitempty"`
-	DurationSeconds *int      `json:"duration_seconds,omitempty"`
-	Completed       bool      `json:"completed"`
+	ExerciseID       *uuid.UUID `json:"exercise_id,omitempty"`
+	ExerciseName     string     `json:"exercise_name,omitempty"`
+	ExerciseCategory string     `json:"exercise_category,omitempty"`
+	ExerciseModality string     `json:"exercise_modality,omitempty"`
+	SetIndex         int        `json:"set_index" validate:"required,min=1"`
+	TargetReps       *int       `json:"target_reps,omitempty"`
+	TargetWeight     *float64   `json:"target_weight,omitempty"`
+	ActualReps       *int       `json:"actual_reps,omitempty"`
+	ActualWeight     *float64   `json:"actual_weight,omitempty"`
+	DurationSeconds  *int       `json:"duration_seconds,omitempty"`
+	Completed        bool       `json:"completed"`
 	// SupersetGroup is 1 to 20 and the same on every set of one exercise.
 	SupersetGroup *int `json:"superset_group,omitempty" validate:"omitempty,min=1,max=20"`
 }
+
+// MaxAddedExerciseNameLength bounds the name of an exercise added during a
+// workout, in characters after trimming.
+const MaxAddedExerciseNameLength = 120
 
 // ExerciseHistory is the most recent completed sets for one exercise, used to
 // surface "last time" hints in the player. Date is the day those sets were done.

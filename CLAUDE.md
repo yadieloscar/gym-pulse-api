@@ -5,6 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
+# Run every step of every CI job locally (needs Docker) and record the result for the commit.
+# Required before a push; see AGENTS.md.
+./scripts/gate.sh
+
 # Run unit tests
 go test -v ./...
 
@@ -54,6 +58,9 @@ include GymPulse-specific requirements.
 ## Contracts & delivery workflow
 
 - **`docs/CONTRACTS.md` is the client-facing source of truth** for request/response shapes and validator rules. If you change a `validate:` tag, `json:` field, or response shape, update CONTRACTS.md in the same commit — CI rejects PRs that don't.
+- Every response carries `X-GymPulse-Contract`, the value of `middleware.ContractVersion`. When a
+  change raises the contract version, raise that constant and the `Contract version:` line in
+  CONTRACTS.md together; a test fails when they differ or when the document names a newer version.
 - Run `./scripts/smoke-toggle.sh` after any handler/validator/middleware change (4 wire-level contract assertions, ~10s).
 - Read `.specify/memory/constitution.md` and `docs/SPEC_WORKFLOW.md` to route and resume work.
   Reuse specs for fixes, amend them for changed intent, and use the full cycle for new scope.

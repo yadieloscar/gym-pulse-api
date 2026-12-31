@@ -38,6 +38,30 @@ For documentation/workflow-only changes, validate the edited skills, links, mirr
 `git diff --check`; run the parent context lint when available. The application gates below apply
 when code, dependencies, configuration, or executable behavior changes.
 
+Before every push of such a change, run the gate on the committed result and push only when it
+passes:
+
+```bash
+./scripts/gate.sh
+```
+
+The gate runs every step of every job in `.github/workflows/ci.yml`: the `ci` job (secret scan, Swagger
+drift, database design, contract drift, lint, build, govulncheck, tests, the 90% coverage gate), the
+`container-scan` job (image build and Trivy), and the `smoke` job (a migrated database with the
+runtime role, the security validator, smoke, the DAO integration suite, the migration checks). It
+needs Docker running, uses its own Compose project and free ports, fails on a missing tool instead
+of skipping, and writes a record for the commit. It fails when `ci.yml` and the script list
+different steps, so change both together. `ci.yml` and the gate boot the same stack,
+`scripts/ci/docker-compose.smoke.yml`. Report anything the gate did not run as unverified.
+
+Turn the Git hooks on once per clone with `./scripts/install-hooks.sh`. The pre-push hook then
+refuses a branch push whose head commit has no passing gate record, unless the pushed commits change
+only Markdown files. Never use `git push --no-verify`. The gate posts its result to the commit as
+the `local-gate` status, which is the check to read on a pull request while GitHub Actions cannot
+run.
+
+While working, the single commands are faster:
+
 ```bash
 golangci-lint run # when available; mirrors the CI lint policy
 go test ./...
