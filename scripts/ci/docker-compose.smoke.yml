@@ -1,0 +1,59 @@
+# The stack the CI `smoke` job and the local gate (scripts/gate.sh) both boot:
+# PostgreSQL with the runtime role, the image's ./migrate step, then the API
+# with JWKS off so smoke can sign HMAC test tokens.
+#
+# One file for both, so the two cannot drift apart. Paths are relative to this
+# file. SMOKE_DB_PORT and SMOKE_API_PORT move the host ports so that a local
+# run does not collide with the development stack or another gate run.
+services:
+  db:
+    image: postgres:16-alpine@sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50
+    ports: ["127.0.0.1:${SMOKE_DB_PORT:-15432}:5432"]
+    environment:
+      POSTGRES_DB: gympulse
+      POSTGRES_USER: gympulse
+      POSTGRES_PASSWORD: gympulse
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gympulse -d gympulse"]
+      interval: 3s
+      retries: 10
+    volumes:
+      # Creates the gym_pulse_api login ahead of migration 026, the
+      # way production does, so smoke runs as the restricted role.
+      - ./runtime-role.sql:/docker-entrypoint-initdb.d/runtime-role.sql:ro
+  # Mirrors the release pre-deploy step: the image's ./migrate binary
+  # applies migrations as the owner and must exit 0 before the API
+  # starts.
+  migrate:
+    build: ../..
+    command: ["./migrate"]
+    environment:
+      DATABASE_MIGRATE_URL: postgres://gympulse:gympulse@db:5432/gympulse
+      ENVIRONMENT: test
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    build: ../..
+    environment:
+      # Requests run as the least-privilege role; only migrations
+      # use the owner connection.
+      DATABASE_URL: postgres://gym_pulse_api:gym_pulse_api@db:5432/gympulse
+      DATABASE_LOCK_URL: postgres://gym_pulse_api:gym_pulse_api@db:5432/gympulse
+      DATABASE_MIGRATE_URL: postgres://gympulse:gympulse@db:5432/gympulse
+      SUPABASE_JWT_SECRET: local-dev-secret-change-me
+      SUPABASE_JWKS_URL: ""
+      ENVIRONMENT: test
+      LOG_LEVEL: warn
+      # Proves the advisory-lock pool is independent. Account
+      # deletion deadlocks here if it holds this only query
+      # connection while trying to acquire a second one.
+      DATABASE_MAX_CONNS: "1"
+      DATABASE_MIN_CONNS: "0"
+      DATABASE_LOCK_MAX_CONNS: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:${SMOKE_API_PORT:-8080}:8080"]
