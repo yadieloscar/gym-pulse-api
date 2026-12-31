@@ -17,7 +17,7 @@ does not need to select commands or roles.
 | Focused correction restoring documented behavior | Reuse the governing spec and contract, record affected acceptance evidence, implement the fix, and run relevant engineering gates. A new feature directory is unnecessary. |
 | Change to existing intended behavior | Amend the owning spec and affected design/tasks before implementation; analyze consistency and converge on the changed scope. Preserve unrelated completed work. |
 | New non-trivial capability | Create one bounded feature and follow the full cycle below. |
-| Significant refactor, migration, authentication, or compatibility change | Use the engineering lead and relevant specialists. Reuse an owning spec when suitable; record preserved behavior, design, risks, and executable acceptance before implementation. Use the full cycle for new scope. |
+| Significant refactor, migration, authentication, or compatibility change | Keep one primary agent accountable and use relevant specialists. Reuse an owning spec when suitable; record preserved behavior, design, risks, and executable acceptance before implementation. Use the full cycle for new scope. |
 | Documentation, workflow instructions, or mechanical maintenance only | Update the owning documents directly and validate their links, consistency, and applicable tooling. Do not create a product spec or run application suites solely for prose edits. Changes to executable behavior still require the affected code gates. |
 | Resume or check completion | Resolve the intended feature and evidence first, then continue at the first incomplete or invalidated stage within the requested scope. |
 
@@ -77,7 +77,7 @@ and verification. Applicable external skills contribute domain expertise to the 
 | Go API, contracts, ownership, persistence | `gym-pulse-api-engineering` |
 | Expo, navigation, client state, cache, native behavior | `gym-pulse-app-engineering` |
 | User-visible UI or interaction creation, change, review, or testing | `gym-pulse-interaction-design` alongside app engineering |
-| Ambiguous, high-risk, architectural, or multi-lane work | `gym-pulse-engineering-lead` |
+| Ambiguous, high-risk, architectural, or multi-lane work | No extra skill; the primary agent stays accountable and applies the affected engineering skills |
 | Both repositories, contract compatibility, or coordinated rollout | `gym-pulse-cross-repo-delivery` and affected engineering skills |
 | Expo authentication, protected navigation, session lifecycle | `expo-auth` |
 | Supabase functionality, client, session, or configuration | `supabase`; retain GymPulse's auth-only boundary |

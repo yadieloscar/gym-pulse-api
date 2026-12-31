@@ -68,7 +68,7 @@ completion claims.
 
 ## Apply Idiomatic Go Judgment
 
-Read and apply `../google-go-style/SKILL.md` (relative to this skill) when writing, refactoring,
+Follow the [Google Go Style Guide](https://google.github.io/styleguide/go/) when writing, refactoring,
 or reviewing Go code. Use Google's core guide and style decisions for coding standards, and its
 best practices as advisory guidance; preserve the GymPulse requirements below.
 

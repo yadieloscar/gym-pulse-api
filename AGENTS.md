@@ -7,16 +7,16 @@ and apply the skill rules below. Explicit `$skill-name` mentions are optional ov
 starts from the parent `gym-pulse` directory, the workspace router performs this classification.
 See `docs/CODEX_PLAYBOOK.md` for practical prompt examples.
 
-Use `$gym-pulse-engineering-lead` for complex, ambiguous, high-risk, or multi-lane work. The lead owns
-architecture, selects the applicable engineering workflows, delegates only when efficient, integrates
-specialist evidence, and decides readiness.
+For complex, ambiguous, high-risk, or multi-lane work, one primary agent stays accountable for
+scope, architecture, integration, and the readiness decision. It applies the workflows below and
+delegates only independent, bounded work.
 
 Use `$gym-pulse-api-engineering` for non-trivial backend planning, implementation, debugging,
 refactoring, or review. It applies the design, API, Go, PostgreSQL, security, testing, and independent
 review strategy that complements the automated quality gates.
 
-For Go source or test changes and Go code reviews, also read and apply
-`.agents/skills/google-go-style/SKILL.md`. It supplies Google's coding standards alongside the
+For Go source or test changes and Go code reviews, follow the
+[Google Go Style Guide](https://google.github.io/styleguide/go/) and the Go conventions in `CLAUDE.md`, alongside the
 repository's architecture and contract requirements.
 
 Use `$gym-pulse-cross-repo-delivery` when work may affect the Expo app, API contract compatibility,

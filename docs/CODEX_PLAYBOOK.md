@@ -86,7 +86,7 @@ User-visible UI automatically applies both app engineering and interaction-desig
 > lead accountable for integration.
 
 You normally do not need to mention agents. The same efficiency rule is already part of the
-engineering-lead and cross-repository workflows.
+repository agent guides and the cross-repository workflow.
 
 ### Take work through delivery
 
@@ -100,8 +100,8 @@ engineering-lead and cross-repository workflows.
 | Go, handlers, middleware, PostgreSQL, migrations, or API contracts | API engineering |
 | Expo, React Native, navigation, state, cache, or mobile tests | App engineering |
 | Screens, components, styling, gestures, motion, or accessibility | App engineering + interaction design |
-| Architecture, security-sensitive, ambiguous, or multi-lane work | Engineering lead |
-| Contract, authentication, rollout, or acceptance spanning both repos | Engineering lead + cross-repo delivery + relevant specialists |
+| Architecture, security-sensitive, ambiguous, or multi-lane work | Affected engineering workflows, one primary agent accountable |
+| Contract, authentication, rollout, or acceptance spanning both repos | Cross-repo delivery + relevant specialists |
 | New non-trivial feature | Relevant engineering workflow + full Spec Kit cycle |
 | Existing feature behavior change | Amend the owning spec/design/tasks + analyze, implement, and converge |
 | Focused fix restoring documented behavior | Reuse its governing spec + engineering and regression checks |
