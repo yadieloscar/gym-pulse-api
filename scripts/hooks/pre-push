@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+#
+# Refuses a push of a branch whose head commit has no passing local gate
+# record. Turn it on once per clone with ./scripts/install-hooks.sh.
+#
+# A push whose commits change only Markdown files is let through.
+# After an allowed push it posts the `local-gate` status in the background.
+
+set -uo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+records_dir="$(git rev-parse --path-format=absolute --git-common-dir)/gate-records"
+default_ref="origin/main"
+zero="0000000000000000000000000000000000000000"
+refused=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_ref" in refs/heads/*) ;; *) continue ;; esac
+  [ "$local_sha" = "$zero" ] && continue # deleting a branch
+
+  # The commits this push adds: since what the remote has, or, for a new
+  # branch, since it left the default branch.
+  if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
+    base="$remote_sha"
+  else
+    base="$(git merge-base "$local_sha" "$default_ref" 2>/dev/null || true)"
+  fi
+
+  if [ -n "$base" ]; then
+    changed="$(git diff --name-only "$base" "$local_sha")"
+    if [ -z "$changed" ] || ! printf '%s\n' "$changed" | grep -qv '\.md$'; then
+      continue # nothing but Markdown
+    fi
+  fi
+
+  record="$records_dir/$local_sha.json"
+  # The whole-run result is the one line indented by two spaces. Each step
+  # has a "result" of its own, further in, which must not count here.
+  if [ -f "$record" ] && grep -q '^  "matches_commit": true,$' "$record" && grep -q '^  "result": "passed",$' "$record"; then
+    # The commit reaches GitHub only after this hook returns, so post the
+    # status a little later, without holding up the push.
+    (
+      for _ in 1 2 3 4 5 6; do
+        sleep 10
+        "$repo_root/scripts/gate-status.sh" "$local_sha" && break
+      done
+    ) >/dev/null 2>&1 </dev/null &
+    disown 2>/dev/null || true
+    continue
+  fi
+
+  refused=1
+  short="${local_sha:0:12}"
+  echo "push refused: ${local_ref#refs/heads/} ($short) has no passing local gate." >&2
+  if [ -f "$record" ]; then
+    echo "  The gate ran on $short and failed. Fix it, commit, and run the gate again." >&2
+  elif [ -f "$records_dir/$local_sha-dirty.json" ]; then
+    echo "  The gate ran on $short with uncommitted changes, so it matches no commit." >&2
+  else
+    echo "  The gate has not run on $short." >&2
+  fi
+  echo "  Run: ./scripts/gate.sh" >&2
+done
+
+exit "$refused"
