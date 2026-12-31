@@ -310,7 +310,7 @@ Part 3, the draft:
 - **FR-025**: The service's own engine MUST be able to answer every well-formed request whose allowed foods can reach the target, with no provider configured, and MUST say so in a stable answer when they cannot.
 - **FR-026**: The service MUST refuse a draft for an athlete with no daily target, or one without calories, with a stable answer naming what is missing.
 - **FR-027**: The service MUST tell the app, in one read, whether drafts are offered and whether a request in words is taken, so the app shows only what will work.
-- **FR-028**: Claude MUST be the default writer of a draft wherever the provider is configured. The service MUST take one optional request in words of at most 200 characters, MUST send the provider only the target, days, headings, food choices, and that request, MUST limit how many Claude-written drafts an athlete may ask for in a day, and MUST have its own engine write the draft when the provider is not configured, fails, is too slow, or the limit is reached, saying in the answer that the request in words was not used and, for the limit, when Claude-written drafts are available again. A request in words MUST NOT be stored or logged.
+- **FR-028** (amended 2026-12-31, see "Amendment A1"): Claude MUST be the writer of a draft wherever the provider is turned on by name (`PREP_DRAFT_PROVIDER=claude`) and has a key; a key alone MUST NOT turn it on. The service MUST take one optional request in words of at most 200 characters, MUST send the provider only the target, days, headings, food choices, and that request, MUST limit how many Claude-written drafts an athlete may ask for in a day, and MUST have its own engine write the draft when the provider is not configured, fails, is too slow, or the limit is reached, saying in the answer that the request in words was not used and, for the limit, when Claude-written drafts are available again. A request in words MUST NOT be stored or logged.
 - **FR-029**: The service MUST accept a draft in one request that carries the draft's meals as the athlete left them: each MUST be validated like a saved meal (spec 028) and a batch (FR-001), stored as a saved meal and a batch to cook, with a name the athlete does not already use, in one transaction or not at all. Limits of spec 028 and FR-002 apply to the whole request.
 
 All parts:
@@ -367,6 +367,22 @@ Section "Nutrition", replacing the parts of "Not a diet product" that say no mea
 - The migration takes the next free number at implementation time (064 or later; 063 is the newest as of 2026-12-29).
 - 20 open batches and 30 portions are generous for one athlete's kitchen and keep the read and the shopping list bounded (at most 400 items before foods are merged).
 - The calculator's food list (18 USDA foods, spec 032) is what the service's own engine builds from; widening that list is plan-stage work and decides how plain the engine's drafts are.
-- The Claude-written draft reuses the provider boundary, configuration, and daily limit pattern of program generation (spec 015) rather than adding a second one. Unlike program generation, where the engine is the default writer (spec 016), here Claude is the default and the engine is the fallback, by the owner's answer to Q4.
+- The Claude-written draft reuses the provider boundary, configuration, and daily limit pattern of program generation (spec 015) rather than adding a second one. Unlike program generation, where the engine is the default writer (spec 016), here Claude is the intended writer and the engine is the fallback, by the owner's answer to Q4. Amendment A1 ships the engine first and makes Claude a setting to turn on.
 - The app's privacy text names the AI provider for program generation today; whether it must also name meal prep drafts is checked at the plan stage.
 - One tenth is a starting tolerance for a draft meal against its share, not science; it is changed only here and in the engine.
+
+## Amendment A1: ship with the engine first (2026-12-31)
+
+The owner decided to ship meal prep before the first live check of the Claude writer (T041), and
+to add Claude later. So that a deploy cannot start sending requests to a provider that has never
+been checked live, Claude is now a setting to turn on, not a default:
+
+- `PREP_DRAFT_PROVIDER` defaults to `engine`. `claude` turns the Claude writer on and needs
+  `ANTHROPIC_API_KEY`. A key alone turns nothing on, because the same key may be set for program
+  generation.
+- Nothing else changes: the contract, the checks on a Claude draft, the daily limit, the
+  fallbacks, and what a client is told (`drafts.request` is `false` while the engine writes).
+- Turning Claude on later needs no client release. Before it is turned on: T041 (a live check,
+  with the owner's agreement on spend), 30-day data retention on the provider account for the
+  default model, and a line on the privacy page naming the provider.
+

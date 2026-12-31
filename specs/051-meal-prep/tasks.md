@@ -93,6 +93,7 @@ delivery and is contract 1.31.0. Part 3 (phases 9 to 13) is a second delivery an
 - [x] T039 Document drafts and accept as contract 1.32.0 in `docs/CONTRACTS.md`; smoke step with the engine provider; deletion and export coverage for `prep_draft_generations`
 - [x] T040 Run the gate, smoke, and integration suites; record results
 - [ ] T041 With the owner's agreement on the spend, run a measured set of drafts against the provider (cost, latency, cache reads, fallback rate) and record it; recheck research D12 against the live Claude API documentation
+- [x] T042 Amendment A1 (spec.md): the engine writes prep drafts unless `PREP_DRAFT_PROVIDER=claude` and a key are both set; config test, README, `.env.example`, CONTRACTS.md wording. T041 stays open and comes before Claude is turned on anywhere
 
 ## Verification record
 

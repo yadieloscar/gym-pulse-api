@@ -682,9 +682,20 @@ func TestLoad_PrepDraftSettings(t *testing.T) {
 		t.Fatalf("claude without a key must fall back with a flag: %+v", cfg)
 	}
 
-	// A key alone makes Claude the writer (spec 051 FR-028).
+	// A key alone turns nothing on (spec 051 FR-028 as amended): the same key
+	// may be there for program generation.
 	setEnv(t, "PREP_DRAFT_PROVIDER", "")
 	setEnv(t, "ANTHROPIC_API_KEY", "sk-test")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.PrepDraftUsesClaude() || cfg.PrepDraftProvider != PrepDraftProviderEngine || cfg.PrepDraftProviderFallback {
+		t.Fatalf("a key alone must leave the engine writing, without a flag: %+v", cfg)
+	}
+
+	// Claude asked for by name, with a key, is the writer.
+	setEnv(t, "PREP_DRAFT_PROVIDER", "claude")
 	setEnv(t, "PREP_DRAFT_MODEL", " claude-sonnet-5-6 ")
 	setEnv(t, "PREP_DRAFT_DAILY_LIMIT", "3")
 	setEnv(t, "PREP_DRAFT_TIMEOUT", "12s")

@@ -61,8 +61,8 @@ changes nothing here.
 5. Service: target read, sizing targets (research D9), provider gate and ledger, Claude draft
    check (research D11), engine fallback, shopping list, text screen.
 6. DAO: accept transaction on top of the saved-meal create helper; ledger for drafts.
-7. Config: `PREP_DRAFT_PROVIDER` (`claude` when a key is set, else `engine`; `engine` forces the
-   engine), `PREP_DRAFT_MODEL`, `PREP_DRAFT_DAILY_LIMIT`, `PREP_DRAFT_TIMEOUT`; `.env.example`;
+7. Config: `PREP_DRAFT_PROVIDER` (`engine` by default; `claude` turns Claude on and needs the
+   key; amended, see spec.md FR-028), `PREP_DRAFT_MODEL`, `PREP_DRAFT_DAILY_LIMIT`, `PREP_DRAFT_TIMEOUT`; `.env.example`;
    deployment notes. The key is the existing `ANTHROPIC_API_KEY`.
 8. Handler, routes, contract section, smoke step with the engine provider, gate.
 9. A measured run against the provider with the owner's key (cost, latency, cache hits), agreed

@@ -183,7 +183,7 @@ reasons, caching, prices) come from the Claude API reference bundled with the ag
 
 - **Decision**: A new ledger table `prep_draft_generations` (same shape as `program_generations`)
   counts Claude-written drafts per athlete per local day. `PREP_DRAFT_DAILY_LIMIT` defaults to 10.
-  Past the limit, or with no provider key, or with `PREP_DRAFT_PROVIDER=engine`, the engine writes
+  Past the limit, or with no provider key, or unless `PREP_DRAFT_PROVIDER=claude`, the engine writes
   the draft and the answer says why (`fallback_reason`) and when Claude-written drafts return
   (`resets_at`). A failed provider call does not count.
 - **Rationale**: FR-028, US8 scenarios 3 and 4, and the owner's answer to Q4. "Another draft" is

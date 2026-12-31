@@ -52,8 +52,8 @@ const (
 // Defaults for prep drafts; see docs/CONTRACTS.md "Meal prep".
 const (
 	// PrepDraftProviderClaude has Claude write prep drafts and needs
-	// ANTHROPIC_API_KEY; PrepDraftProviderEngine has the service's own engine
-	// write every draft.
+	// ANTHROPIC_API_KEY; PrepDraftProviderEngine, the default, has the
+	// service's own engine write every draft.
 	PrepDraftProviderClaude = "claude"
 	PrepDraftProviderEngine = "engine"
 
@@ -105,7 +105,7 @@ type Config struct {
 	ProgramGenerationDailyLimit       int
 	ProgramGenerationTimeout          time.Duration
 	// PrepDraftProvider is the effective writer of prep drafts: "claude" when
-	// a key is present and the engine was not asked for, otherwise "engine".
+	// it was asked for by name and a key is present, otherwise "engine".
 	PrepDraftProvider string
 	// PrepDraftProviderFallback is true when "claude" was asked for without a
 	// key; main logs it.
@@ -290,14 +290,15 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	// Claude writes prep drafts wherever a key is set, unless the engine is
-	// asked for; without a key the engine writes them.
+	// The engine writes prep drafts unless Claude is asked for by name and a
+	// key is set. A key alone turns nothing on: the same key may be there for
+	// program generation.
 	prepRequested := strings.ToLower(strings.TrimSpace(os.Getenv("PREP_DRAFT_PROVIDER")))
 	if prepRequested != "" && prepRequested != PrepDraftProviderClaude && prepRequested != PrepDraftProviderEngine {
 		return nil, errInvalidPrepDraftProvider
 	}
 	prepProvider := PrepDraftProviderEngine
-	if anthropicKey != "" && prepRequested != PrepDraftProviderEngine {
+	if anthropicKey != "" && prepRequested == PrepDraftProviderClaude {
 		prepProvider = PrepDraftProviderClaude
 	}
 	prepFallback := prepRequested == PrepDraftProviderClaude && anthropicKey == ""

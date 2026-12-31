@@ -3549,7 +3549,8 @@ envelope); a client calls them only when `X-GymPulse-Contract` is 1.32.0 or
 later.
 
 **Who writes a draft.** Two writers exist. `claude` is a model provider the
-server calls when it is configured (`ANTHROPIC_API_KEY`, `PREP_DRAFT_PROVIDER`);
+server calls only when it is turned on (`PREP_DRAFT_PROVIDER=claude` with
+`ANTHROPIC_API_KEY`);
 it chooses the foods, names the meal, and writes the cooking note. `engine` is
 the service's own rule set, the one behind the macro calculator's meal
 templates; it is the writer when no provider is configured and the stand-in

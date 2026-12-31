@@ -90,7 +90,7 @@ generated documentation are operational surfaces outside the authenticated appli
 | `PROGRAM_GENERATION_DAILY_LIMIT` | No | `5` | Succeeded drafts per athlete per local day |
 | `PROGRAM_GENERATION_TIMEOUT` | No | `45s` | Wall-clock bound for one generation call; the API answers `503 GENERATION_UNAVAILABLE` past it |
 | `ANTHROPIC_BASE_URL` | No | SDK default | Override for tests and staging only |
-| `PREP_DRAFT_PROVIDER` | No | `claude` with a key, else `engine` | Who writes a prep draft: `claude` (needs `ANTHROPIC_API_KEY`, otherwise the engine writes with a warning) or `engine` (the service's own engine, no key, no daily limit). Every number in a draft is the service's either way |
+| `PREP_DRAFT_PROVIDER` | No | `engine` | Who writes a prep draft: `engine` (the service's own engine, no key, no daily limit) or `claude` (needs `ANTHROPIC_API_KEY`, otherwise the engine writes with a warning). A key alone turns nothing on. Every number in a draft is the service's either way |
 | `PREP_DRAFT_MODEL` | No | `claude-opus-5-6` | Claude model id used for prep drafts; this model needs 30-day data retention on the Anthropic account |
 | `PREP_DRAFT_DAILY_LIMIT` | No | `10` | Claude-written prep drafts per athlete per local day; past it the engine writes the draft |
 | `PREP_DRAFT_TIMEOUT` | No | `30s` | Wall-clock bound for one provider call; past it the engine writes the draft |
